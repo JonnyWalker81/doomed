@@ -614,6 +614,17 @@ impl Vm {
                 return Err(format!("defer unresolved function {head}"));
             }
         }
+        // Eager bodies too: a head void now may be a macro when reached.
+        let late_macro = if target.is_none() && !sealed && !self.mutator.defer_expansion_errors
+            && self.names.get(head).is_none_or(|&slot| self.function_void(slot))
+        {
+            let slot = self.slot(head);
+            let nodes: Vec<Form> = args.iter().map(|&a| self.node_form(a)).collect::<Result<_>>()?;
+            let form = Form::List(std::iter::once(Form::Sym(head.into())).chain(nodes).collect());
+            Some(self.late_macro_guard(b, slot, &form)?)
+        } else {
+            None
+        };
         // GNU's loader is its interpreter: a top-level or deferred
         // form whose head has no function when compiled (a macro
         // from a file not yet loaded) names that head, not an
@@ -656,7 +667,10 @@ impl Vm {
         if let Some(after) = loader_guard {
             b.code[after] = Op::Jump(b.code.len());
         }
-        Ok(r)
+        Ok(match late_macro {
+            Some(guard) => Self::late_macro_join(b, guard, r),
+            None => r,
+        })
     }
     /// The call of HEAD's function on the values in registers ARGS, as
     /// `expr_plain_call' emits a call of a defined function.

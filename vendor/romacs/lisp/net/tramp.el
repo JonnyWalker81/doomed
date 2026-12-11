@@ -68,6 +68,13 @@
 (defvar tramp-version "romacs-remote-1.0"
   "Version identifier for TRAMP compatibility.")
 
+;; GNU TRAMP's method table, which packages read (treemacs maps its
+;; method names when tramp loads).  The methods `romacs-remote-file-name-regexp'
+;; accepts, with no TRAMP connection parameters: romacs-remote connects natively.
+(defvar tramp-methods
+  (mapcar #'list '("ssh" "sshx" "scp" "scpx" "rsync" "tailscale" "ts" "docker" "podman"))
+  "Alist of the methods `romacs-remote' handles, as GNU TRAMP's `tramp-methods'.")
+
 (cl-defstruct (tramp-file-name
                (:constructor make-tramp-file-name
                              (&key method user domain host port localname hop)))
@@ -96,6 +103,23 @@
      :host (nth 2 parts)
      :port (and (nth 3 parts) (number-to-string (nth 3 parts)))
      :localname (nth 4 parts))))
+
+(defmacro with-parsed-tramp-file-name (filename var &rest body)
+  "Parse a Tramp filename and make components available in the body.
+GNU TRAMP's: VAR (or `v') is bound to the `tramp-file-name' of FILENAME,
+and VAR-method, VAR-user, ... (or `method', `user', ...) to its slots."
+  (declare (indent 2) (debug t))
+  (let ((bindings
+         (mapcar
+          (lambda (elem)
+            `(,(if var (intern (format "%s-%s" var elem)) elem)
+              (,(intern (format "tramp-file-name-%s" elem))
+               ,(or var 'v))))
+          (cdr (mapcar #'car (cl-struct-slot-info 'tramp-file-name))))))
+    `(let* ((,(or var 'v) (tramp-dissect-file-name ,filename))
+            ,@bindings)
+       (ignore ,@(mapcar #'car bindings))
+       ,@body)))
 
 ;;;###autoload
 (defun tramp-make-tramp-file-name (vec &optional localname _hop)

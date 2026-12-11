@@ -642,7 +642,7 @@ impl Vm {
 
     /// A call of a closure, made here, whose body is F, compiled when the
     /// call is reached (GNU expands F then, eval.c eval_sub).
-    fn reach_thunk(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
+    pub(crate) fn reach_thunk(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
         let thunk = self.lazy_lambda(b, &[], &[Node::F(f)], true)?;
         let r = b.reg();
         b.emit(Op::Call(r, thunk, b.next, 0));
@@ -694,6 +694,53 @@ impl Vm {
         let after = b.emit(Op::Jump(0));
         b.code[bound] = Op::Jump(b.code.len());
         after
+    }
+
+    /// A call F whose head SLOT had no function when compiled: GNU's
+    /// interpreter reads the cell when it reaches the call, and a head
+    /// that became a macro by then (an autoload the body itself installed,
+    /// a `defmacro' run after the defun) expands there (eval.c eval_sub).
+    /// Emits that reach-time check: a cell that is now `(macro . F)' or an
+    /// autoload takes F's reach thunk, which compiles F as it stands then.
+    /// Returns the register for F's value and the jump into the plain call,
+    /// which the caller points past by `late_macro_join'.
+    pub(crate) fn late_macro_guard(&mut self, b: &mut Builder, slot: usize, f: &Form) -> Result<(usize, usize)> {
+        let out = b.reg();
+        let symbol = b.reg();
+        b.emit(Op::Const(symbol, Value::reference(slot + 1, 7)));
+        let cell = b.reg();
+        b.emit(Op::Sealed(cell, self.slot("symbol-function"), symbol, 1));
+        let tag = b.reg();
+        b.emit(Op::Sealed(tag, self.slot("car-safe"), cell, 1));
+        let eq = self.slot("eq");
+        let mut is = |vm: &mut Self, b: &mut Builder, name: &str| {
+            let start = b.next;
+            b.next += 2;
+            b.emit(Op::Move(start, tag));
+            b.emit(Op::Const(start + 1, vm.intern(name)));
+            let r = b.reg();
+            b.emit(Op::Sealed(r, eq, start, 2));
+            r
+        };
+        let is_macro = is(self, b, "macro");
+        let not_macro = b.emit(Op::Unless(is_macro, 0));
+        let to_thunk = b.emit(Op::Jump(0));
+        b.code[not_macro] = Op::Unless(is_macro, b.code.len());
+        let is_autoload = is(self, b, "autoload");
+        let plain = b.emit(Op::Unless(is_autoload, 0));
+        b.code[to_thunk] = Op::Jump(b.code.len());
+        let value = self.reach_thunk(b, f)?;
+        b.emit(Op::Move(out, value));
+        let done = b.emit(Op::Jump(0));
+        b.code[plain] = Op::Unless(is_autoload, b.code.len());
+        Ok((out, done))
+    }
+
+    /// The plain call's value R joins the guard's OUT; DONE jumps past it.
+    pub(crate) fn late_macro_join(b: &mut Builder, (out, done): (usize, usize), r: usize) -> usize {
+        b.emit(Op::Move(out, r));
+        b.code[done] = Op::Jump(b.code.len());
+        out
     }
 
     /// The slot of a call's head: by name, or for a symbol no name reaches

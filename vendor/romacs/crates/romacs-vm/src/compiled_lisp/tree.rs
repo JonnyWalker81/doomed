@@ -139,7 +139,7 @@ pub(super) fn held(configured: &Configured, path: &Path, load_path: &[String]) -
         let name = Path::new(name);
         if name.starts_with("~") { return None; }
         let roots = if name.is_absolute() { vec![PathBuf::new()] } else { roots.clone() };
-        Some(crate::loader::find_source(&roots, name, nosuffix).map(|(found, _)| found))
+        Some(crate::loader::find_source(&roots, name, nosuffix, false).map(|(found, _)| found))
     };
     let (artifact, data) = store::lookup(&config.store, &key, |artifact| {
         inputs_hold(&config.store, artifact, &load_path.join("\n"), &resolve)

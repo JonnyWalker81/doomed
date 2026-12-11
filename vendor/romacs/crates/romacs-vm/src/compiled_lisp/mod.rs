@@ -584,7 +584,7 @@ impl Vm {
 /// a library resolved on its `load-path', LOAD_PATH.
 fn inputs_hold(&mut self, store: &Path, artifact: &store::Artifact, load_path: &str) -> bool {
     inputs_hold(store, artifact, load_path, |name, nosuffix| {
-        self.source_path(name, nosuffix).ok().map(|found| found.map(|(path, _)| path))
+        self.source_path(name, nosuffix, false).ok().map(|found| found.map(|(path, _)| path))
     })
 }
 

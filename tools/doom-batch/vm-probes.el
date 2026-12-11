@@ -1,0 +1,63 @@
+;;; vm-probes.el --- VM behaviours Doom needed fixed; output must match GNU's  -*- lexical-binding: t -*-
+;; Run by tools/doom-batch/probes.sh under neomacs and GNU Emacs, which diffs them.
+
+(defmacro probe (name &rest body)
+  `(princ (format "%s: %S\n" ',name (condition-case err (progn ,@body) (error (list 'error err))))))
+
+;; A head void when its function compiled is read again when reached
+;; (Doom's package autoloads define a macro's autoload, then call it, in one body).
+(defun late-a () (defmacro late-m (x) (list 'quote x)) (late-m void-arg))
+(probe late-macro-defined-in-body (late-a))
+(defun late-b () (late-n void-arg))
+(defmacro late-n (x) (list 'quote x))
+(probe late-macro-defined-after (late-b))
+(defun late-c (x) (late-f x))
+(defun late-f (x) (* 2 x))
+(probe late-function (late-c 21))
+(defun late-d () (late-void 1))
+(probe late-still-void (late-d))
+;; GNU's mutexes and condition variables, for the one thread.
+(probe single-thread-mutex
+  (let* ((m (make-mutex "m")) (c (make-condition-variable m "c")))
+    (list (type-of m) (type-of c) (mutex-name m) (condition-name c) (eq (condition-mutex c) m)
+          (condition-case e (mutex-unlock m) (error e))
+          (progn (mutex-lock m) (mutex-lock m) (mutex-unlock m) (mutex-unlock m)
+                 (condition-case e (mutex-unlock m) (error e)))
+          (condition-case e (condition-notify c) (error e))
+          (with-mutex m (condition-notify c t))
+          (mutexp m) (condition-variable-p c))))
+;; Functions GNU's simple.el has that evil calls; romacs's native line-move dropped them.
+(probe line-move-to-column
+  (with-temp-buffer (insert "abc\ndefgh\n") (goto-char 1) (forward-line 1) (line-move-to-column 3) (point)))
+(probe buff-menu-preloaded (keymapp Buffer-menu-mode-map))
+;; `require' insists on a suffix: a suffixless file earlier on load-path
+;; (Doom's bin/org-capture) is passed over for the library after it.
+(probe require-must-suffix
+  (let* ((a (make-temp-file "probe-a" t)) (b (make-temp-file "probe-b" t))
+         (load-path (list a b)))
+    (with-temp-file (expand-file-name "probe-feat" a) (insert "#!/bin/sh\n"))
+    (with-temp-file (expand-file-name "probe-feat.el" b) (insert ";;; -*- lexical-binding: t -*-\n(provide (quote probe-feat))\n"))
+    (prog1 (list (require 'probe-feat) (file-name-nondirectory (symbol-file 'probe-feat 'provide)))
+      (delete-directory a t) (delete-directory b t))))
+;; A file's lexical-binding cookie decides its dialect: none (or nil) is
+;; dynamic, GNU 31's default; romacs read every file lexically.
+(defun probe--load-text (text)
+  (let ((f (make-temp-file "probe-dialect" nil ".el")) (warning-minimum-log-level :emergency)
+        (inhibit-message t) (warning-inhibit-types '((files missing-lexbind-cookie))))
+    (with-temp-file f (insert text))
+    (prog1 (load f nil t t) (delete-file f))))
+(defvar probe-dialect nil)
+(probe dialect-no-cookie
+  (progn (probe--load-text "(setq probe-dialect (list lexical-binding (let (x) (add-to-list 'x 1) x) (let ((y 2)) (funcall (lambda () (boundp 'y))))))\n") probe-dialect))
+(probe dialect-nil-cookie
+  (progn (probe--load-text ";;; -*- lexical-binding: nil -*-\n(setq probe-dialect (list lexical-binding (let (x) (add-to-list 'x 1) x)))\n") probe-dialect))
+(probe dialect-t-cookie
+  (progn (probe--load-text ";;; x.el --- y  -*- mode: emacs-lisp; lexical-binding: t; -*-\n(setq probe-dialect (list lexical-binding (let ((y 2)) (funcall (lambda () (boundp 'y))))))\n") probe-dialect))
+(probe dialect-shebang
+  (progn (probe--load-text "#!/usr/bin/env emacs --script\n;; -*- lexical-binding: t -*-\n(setq probe-dialect lexical-binding)\n") probe-dialect))
+;; GNU TRAMP's public method table and parse macro, over romacs-remote.
+(probe tramp-public-api
+  (progn (require 'tramp)
+         (list (and (assoc "ssh" tramp-methods) t)
+               (with-parsed-tramp-file-name "/ssh:alice@example.invalid:/etc/hosts" vec
+                 (list vec-method vec-user vec-host vec-localname)))))

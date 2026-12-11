@@ -1,4 +1,4 @@
-;;; romacs-loadup-bootstrap.el --- GNU loadup as source, for package suites
+;;; romacs-loadup-bootstrap.el --- GNU loadup as source, for package suites  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -69,6 +69,8 @@ and the reader use by default.")
 (load "cus-face.el" nil t t)
 (load "faces.el" nil t t)
 (load "loaddefs.el" nil t t)
+;; Autoloads of the GNU libraries neomacs restores (tools/restore-gnu-lisp.py).
+(load "neomacs-restored-loaddefs.el" nil t t)
 (load "button.el" nil t t)
 ;; loadup.el: add-hook is interpreted here, so gv is required now.
 (require 'gv)
@@ -232,6 +234,11 @@ and load nothing when none is."
 (load "newcomment.el" nil t t)
 (load "replace.el" nil t t)
 (load "emacs-lisp/tabulated-list.el" nil t t)
+;; GNU preloads buff-menu next (loadup.el); packages assume its
+;; `Buffer-menu-mode-map' and friends.  Taken from GNU 31.2 (neomacs).
+(load "buff-menu.el" nil t t)
+;; GNU's mutexes and condition variables, for the one thread (neomacs).
+(load "emacs-lisp/main-thread.el" nil t t)
 ;; loadup.el's window-system block (loadup.el:290-298): Romacs is a
 ;; graphical machine, and pinned GNU, a graphical build, preloads it in
 ;; batch too.  Then dynamic-setting (loadup.el:300), which GNU's

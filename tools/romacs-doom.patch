@@ -1,0 +1,624 @@
+diff --color -ruN base/romacs/crates/romacs-vm/src/autoload.rs romacs/crates/romacs-vm/src/autoload.rs
+--- a/crates/romacs-vm/src/autoload.rs
++++ b/crates/romacs-vm/src/autoload.rs
+@@ -207,7 +207,7 @@
+     /// name; None when NOERROR found none.
+     fn queued_source(&mut self, file: Value, noerror: bool, must_suffix: bool) -> Result<Option<(std::path::PathBuf, bool)>> {
+         let name = self.source_string(file)?.to_owned();
+-        let Some((path, suffixed)) = self.source_path(&name, false)? else {
++        let Some((path, suffixed)) = self.source_path(&name, false, must_suffix)? else {
+             if noerror {
+                 return Ok(None);
+             }
+@@ -215,9 +215,6 @@
+             let reason = self.literal(&Form::String("No such file or directory".into()))?;
+             return Err(self.signal_error("file-missing", &[text, reason, file], format!("file missing: {name}")));
+         };
+-        if must_suffix && path.extension().is_none() {
+-            return Err("load mustsuffix requires a source suffix".into());
+-        }
+         Ok(Some((path, suffixed)))
+     }
+     /// GNU `un_autoload`: undo the current level's records, newest first.
+diff --color -ruN base/romacs/crates/romacs-vm/src/compile.rs romacs/crates/romacs-vm/src/compile.rs
+--- a/crates/romacs-vm/src/compile.rs
++++ b/crates/romacs-vm/src/compile.rs
+@@ -642,7 +642,7 @@
+ 
+     /// A call of a closure, made here, whose body is F, compiled when the
+     /// call is reached (GNU expands F then, eval.c eval_sub).
+-    fn reach_thunk(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
++    pub(crate) fn reach_thunk(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
+         let thunk = self.lazy_lambda(b, &[], &[Node::F(f)], true)?;
+         let r = b.reg();
+         b.emit(Op::Call(r, thunk, b.next, 0));
+@@ -694,6 +694,53 @@
+         let after = b.emit(Op::Jump(0));
+         b.code[bound] = Op::Jump(b.code.len());
+         after
++    }
++
++    /// A call F whose head SLOT had no function when compiled: GNU's
++    /// interpreter reads the cell when it reaches the call, and a head
++    /// that became a macro by then (an autoload the body itself installed,
++    /// a `defmacro' run after the defun) expands there (eval.c eval_sub).
++    /// Emits that reach-time check: a cell that is now `(macro . F)' or an
++    /// autoload takes F's reach thunk, which compiles F as it stands then.
++    /// Returns the register for F's value and the jump into the plain call,
++    /// which the caller points past by `late_macro_join'.
++    pub(crate) fn late_macro_guard(&mut self, b: &mut Builder, slot: usize, f: &Form) -> Result<(usize, usize)> {
++        let out = b.reg();
++        let symbol = b.reg();
++        b.emit(Op::Const(symbol, Value::reference(slot + 1, 7)));
++        let cell = b.reg();
++        b.emit(Op::Sealed(cell, self.slot("symbol-function"), symbol, 1));
++        let tag = b.reg();
++        b.emit(Op::Sealed(tag, self.slot("car-safe"), cell, 1));
++        let eq = self.slot("eq");
++        let mut is = |vm: &mut Self, b: &mut Builder, name: &str| {
++            let start = b.next;
++            b.next += 2;
++            b.emit(Op::Move(start, tag));
++            b.emit(Op::Const(start + 1, vm.intern(name)));
++            let r = b.reg();
++            b.emit(Op::Sealed(r, eq, start, 2));
++            r
++        };
++        let is_macro = is(self, b, "macro");
++        let not_macro = b.emit(Op::Unless(is_macro, 0));
++        let to_thunk = b.emit(Op::Jump(0));
++        b.code[not_macro] = Op::Unless(is_macro, b.code.len());
++        let is_autoload = is(self, b, "autoload");
++        let plain = b.emit(Op::Unless(is_autoload, 0));
++        b.code[to_thunk] = Op::Jump(b.code.len());
++        let value = self.reach_thunk(b, f)?;
++        b.emit(Op::Move(out, value));
++        let done = b.emit(Op::Jump(0));
++        b.code[plain] = Op::Unless(is_autoload, b.code.len());
++        Ok((out, done))
++    }
++
++    /// The plain call's value R joins the guard's OUT; DONE jumps past it.
++    pub(crate) fn late_macro_join(b: &mut Builder, (out, done): (usize, usize), r: usize) -> usize {
++        b.emit(Op::Move(out, r));
++        b.code[done] = Op::Jump(b.code.len());
++        out
+     }
+ 
+     /// The slot of a call's head: by name, or for a symbol no name reaches
+diff --color -ruN base/romacs/crates/romacs-vm/src/compiled_lisp/mod.rs romacs/crates/romacs-vm/src/compiled_lisp/mod.rs
+--- a/crates/romacs-vm/src/compiled_lisp/mod.rs
++++ b/crates/romacs-vm/src/compiled_lisp/mod.rs
+@@ -584,7 +584,7 @@
+ /// a library resolved on its `load-path', LOAD_PATH.
+ fn inputs_hold(&mut self, store: &Path, artifact: &store::Artifact, load_path: &str) -> bool {
+     inputs_hold(store, artifact, load_path, |name, nosuffix| {
+-        self.source_path(name, nosuffix).ok().map(|found| found.map(|(path, _)| path))
++        self.source_path(name, nosuffix, false).ok().map(|found| found.map(|(path, _)| path))
+     })
+ }
+ 
+diff --color -ruN base/romacs/crates/romacs-vm/src/compiled_lisp/tree.rs romacs/crates/romacs-vm/src/compiled_lisp/tree.rs
+--- a/crates/romacs-vm/src/compiled_lisp/tree.rs
++++ b/crates/romacs-vm/src/compiled_lisp/tree.rs
+@@ -139,7 +139,7 @@
+         let name = Path::new(name);
+         if name.starts_with("~") { return None; }
+         let roots = if name.is_absolute() { vec![PathBuf::new()] } else { roots.clone() };
+-        Some(crate::loader::find_source(&roots, name, nosuffix).map(|(found, _)| found))
++        Some(crate::loader::find_source(&roots, name, nosuffix, false).map(|(found, _)| found))
+     };
+     let (artifact, data) = store::lookup(&config.store, &key, |artifact| {
+         inputs_hold(&config.store, artifact, &load_path.join("\n"), &resolve)
+diff --color -ruN base/romacs/crates/romacs-vm/src/loader.rs romacs/crates/romacs-vm/src/loader.rs
+--- a/crates/romacs-vm/src/loader.rs
++++ b/crates/romacs-vm/src/loader.rs
+@@ -302,14 +302,14 @@
+     /// NAME's source file on `load-path`, and whether it was found by adding `.el`: a
+     /// load GNU would satisfy with an `.elc` first when there is one
+     /// (lread.c openp over `load-suffixes`).
+-    pub(super) fn source_path(&mut self, name: &str, nosuffix: bool) -> Result<Option<(PathBuf, bool)>> {
++    pub(super) fn source_path(&mut self, name: &str, nosuffix: bool, must_suffix: bool) -> Result<Option<(PathBuf, bool)>> {
+         // A compile process records each resolution, not its probes: a
+         // load of its artifact resolves the name again on the `load-path'
+         // then in force (`compiled_lisp').
+         if crate::host::mode() != crate::host::Mode::Record {
+-            return self.resolve_source(name, nosuffix);
++            return self.resolve_source(name, nosuffix, must_suffix);
+         }
+-        let found = crate::host::unrecorded(|| self.resolve_source(name, nosuffix))?;
++        let found = crate::host::unrecorded(|| self.resolve_source(name, nosuffix, must_suffix))?;
+         {
+             crate::host::record("resolved", serde_json::json!({"name": name, "nosuffix": nosuffix,
+                 "path": found.as_ref().map(|(p, _)| p.to_string_lossy())}));
+@@ -353,7 +353,7 @@
+         }
+         Ok(roots)
+     }
+-    fn resolve_source(&mut self, name: &str, nosuffix: bool) -> Result<Option<(PathBuf, bool)>> {
++    fn resolve_source(&mut self, name: &str, nosuffix: bool, must_suffix: bool) -> Result<Option<(PathBuf, bool)>> {
+         // lread.c openp: a name under `~' is absolute, expanded through
+         // the user's home, never looked up along `load-path'.
+         let expanded = self.expand_home_name(name)?;
+@@ -364,7 +364,7 @@
+         } else {
+             self.load_path_roots()?.into_iter().map(PathBuf::from).collect()
+         };
+-        Ok(find_source(&roots, path, nosuffix))
++        Ok(find_source(&roots, path, nosuffix, must_suffix))
+     }
+     /// `featurep`, and the bootstrap's `#:vm2-provide`: data only, so no Lisp
+     /// runs (the `provide` Lisp calls runs `after-load-alist` as a continuation,
+@@ -435,12 +435,10 @@
+         let name = self.source_string(args[0])?.to_owned();
+         let noerror = args.get(1).is_some_and(|v| *v != Value::NIL);
+         let nosuffix = args.get(3).is_some_and(|v| *v != Value::NIL);
+-        let Some((path, suffixed)) = self.source_path(&name, nosuffix)? else {
++        let must_suffix = args.get(4).is_some_and(|v| *v != Value::NIL);
++        let Some((path, suffixed)) = self.source_path(&name, nosuffix, must_suffix)? else {
+             return if noerror { Ok(None) } else { Err(format!("file missing: {name}")) };
+         };
+-        if args.get(4).is_some_and(|v| *v != Value::NIL) && path.extension().is_none() {
+-            return Err("load mustsuffix requires a source suffix".into());
+-        }
+         Ok(Some((path, suffixed)))
+     }
+     /// `require` up to its load: the file, rooted, and NOERROR and MUST-SUFFIX
+@@ -648,7 +646,7 @@
+     }
+     /// Enter a source load of PATH: among the loads in progress, in its regime.
+     /// What it replaces goes back with `Self::leave_regime`.
+-    fn enter_source_regime(&mut self, path: &Path, explicit: bool) {
++    fn enter_source_regime(&mut self, path: &Path, explicit: bool, lexical: bool) {
+         self.loader.active.push(path.to_owned());
+         // GNU readevalloop (src/lread.c:2183-2188) decides ONCE per load:
+         // forms are eagerly macroexpanded only if `internal-macroexpand-for-
+@@ -661,8 +659,10 @@
+         // GNU's readevalloop interprets a file it reads as source: its
+         // `let's decide as they bind (VM2-LATE-SPECIAL1).
+         let interpreting = self.gnu_interprets(path, explicit);
+-        let dynamic = self.mutator.dynamic_scope;
+-        self.enter_regime(lazy, interpreting, dynamic);
++        // readevalloop binds `lexical-binding' to the file's cookie
++        // (lread.c lisp_file_lexical_cookie): a file without one, or with
++        // `lexical-binding: nil', reads dynamically, as GNU 31's default.
++        self.enter_regime(lazy, interpreting, !lexical);
+     }
+     /// Enter a readevalloop's regime: LAZY when its forms are not expanded
+     /// eagerly, INTERPRETING when GNU interprets them, DYNAMIC for dynamic
+@@ -895,14 +895,15 @@
+ fn load_source<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, (named, path): (&str, &Path), (source, explicit): (&[u8], bool), values: &RootFrame, out: Out<'_>) -> Result<()> {
+     file_shorthands(m, gc.by_ref(), source, (values, LOAD_SHORTHANDS))?;
+     let (outer, history_slot) = m.leaf((), |vm, ()| (vm.mutator.dynamic.len(), vm.slot("current-load-list")));
+-    let inner = match bind_source_load(m, gc.by_ref(), values) {
++    let lexical = lexical_cookie(source);
++    let inner = match bind_source_load(m, gc.by_ref(), values, lexical) {
+         Ok(inner) => inner,
+         Err(error) => {
+             crate::threaded::unwind_to(m, gc, outer);
+             return Err(error);
+         }
+     };
+-    m.leaf((path, explicit), |vm, (path, explicit)| vm.enter_source_regime(path, explicit));
++    m.leaf((path, explicit, lexical), |vm, (path, explicit, lexical)| vm.enter_source_regime(path, explicit, lexical));
+     let evaluated = eval_file_forms(m, gc.by_ref(), path, source, history_slot, out);
+     m.leaf((), |vm, ()| vm.leave_regime());
+     let result = leave_bindings(m, gc.by_ref(), inner, evaluated);
+@@ -913,10 +914,8 @@
+     m.leaf((), |vm, ()| { vm.loader.active.pop(); });
+     result
+ }
+-fn bind_source_load<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, values: &RootFrame) -> Result<usize> {
+-    if m.leaf((), |vm, ()| vm.loader.in_artifact > 0) {
+-        bind_named(m, gc.by_ref(), values, &[("lexical-binding", LOAD_T)])?;
+-    }
++fn bind_source_load<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, values: &RootFrame, lexical: bool) -> Result<usize> {
++    bind_named(m, gc.by_ref(), values, &[("lexical-binding", if lexical { LOAD_T } else { LOAD_NIL })])?;
+     bind_named(m, gc.by_ref(), values, &[("lread--unescaped-character-literals", LOAD_NIL), ("load-in-progress", LOAD_T)])?;
+     let inner = m.leaf((), |vm, ()| vm.mutator.dynamic.len());
+     m.leaf(values, Vm::load_history_values)?;
+@@ -924,6 +923,25 @@
+         ("read-symbol-shorthands", LOAD_SHORTHANDS), ("macroexp--dynvars", LOAD_DYNVARS), ("current-load-list", LOAD_HISTORY)])?;
+     Ok(inner)
+ }
++/// lread.c lisp_file_lexical_cookie: whether SOURCE's `-*-' line (its
++/// second line after a `#!' one) sets `lexical-binding' to other than nil.
++/// A file without the cookie reads dynamically, GNU 31's default
++/// (`internal--get-default-lexical-binding' returns nil there).
++pub(crate) fn lexical_cookie(source: &[u8]) -> bool {
++    let mut lines = source.split(|&b| b == b'\n');
++    let Some(mut line) = lines.next() else { return false };
++    if line.starts_with(b"#!") {
++        let Some(next) = lines.next() else { return false };
++        line = next;
++    }
++    let text = String::from_utf8_lossy(line);
++    let Some(start) = text.find("-*-").map(|at| at + 3) else { return false };
++    let end = text[start..].find("-*-").map_or(text.len(), |at| start + at);
++    let Some(at) = text[start..end].find("lexical-binding:") else { return false };
++    let value: String = text[start + at + "lexical-binding:".len()..end].trim_start()
++        .chars().take_while(|c| !c.is_whitespace() && *c != ';').collect();
++    value != "nil"
++}
+ /// Read and evaluate SOURCE's forms, the last one's value going to OUT.
+ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, source: &[u8], history_slot: usize, out: Out<'_>) -> Result<()> {
+     let step_file = m.leaf(path, |vm, path| vm.loader.file_index(path));
+@@ -1317,11 +1335,19 @@
+ /// The library PATH (absolute, or relative to each of ROOTS in turn) as a
+ /// load finds it (lread.c openp): `PATH.el', then PATH unless NOSUFFIX,
+ /// and whether the suffix was added.
+-pub(crate) fn find_source(roots: &[PathBuf], path: &Path, nosuffix: bool) -> Option<(PathBuf, bool)> {
++/// lread.c openp over ROOTS: PATH as is under NOSUFFIX, else PATH.el then
++/// PATH, but PATH alone only when it carries a suffix if MUST_SUFFIX (Fload:
++/// "don't accept just FILE unless it ends in one of those suffixes"), so a
++/// suffixless file of that name (Doom's bin/org-capture) is passed over and
++/// the search goes on.
++pub(crate) fn find_source(roots: &[PathBuf], path: &Path, nosuffix: bool, must_suffix: bool) -> Option<(PathBuf, bool)> {
++    let suffixed = path.extension().is_some_and(|e| e == "el" || e == "elc");
+     for root in roots {
+         let base = root.join(path);
+         let candidates = if nosuffix {
+             vec![base]
++        } else if must_suffix && !suffixed {
++            vec![PathBuf::from(format!("{}.el", base.display()))]
+         } else {
+             vec![PathBuf::from(format!("{}.el", base.display())), base]
+         };
+diff --color -ruN base/romacs/crates/romacs-vm/src/node.rs romacs/crates/romacs-vm/src/node.rs
+--- a/crates/romacs-vm/src/node.rs
++++ b/crates/romacs-vm/src/node.rs
+@@ -614,6 +614,17 @@
+                 return Err(format!("defer unresolved function {head}"));
+             }
+         }
++        // Eager bodies too: a head void now may be a macro when reached.
++        let late_macro = if target.is_none() && !sealed && !self.mutator.defer_expansion_errors
++            && self.names.get(head).is_none_or(|&slot| self.function_void(slot))
++        {
++            let slot = self.slot(head);
++            let nodes: Vec<Form> = args.iter().map(|&a| self.node_form(a)).collect::<Result<_>>()?;
++            let form = Form::List(std::iter::once(Form::Sym(head.into())).chain(nodes).collect());
++            Some(self.late_macro_guard(b, slot, &form)?)
++        } else {
++            None
++        };
+         // GNU's loader is its interpreter: a top-level or deferred
+         // form whose head has no function when compiled (a macro
+         // from a file not yet loaded) names that head, not an
+@@ -656,7 +667,10 @@
+         if let Some(after) = loader_guard {
+             b.code[after] = Op::Jump(b.code.len());
+         }
+-        Ok(r)
++        Ok(match late_macro {
++            Some(guard) => Self::late_macro_join(b, guard, r),
++            None => r,
++        })
+     }
+     /// The call of HEAD's function on the values in registers ARGS, as
+     /// `expr_plain_call' emits a call of a defined function.
+diff --color -ruN base/romacs/lisp/emacs-lisp/main-thread.el romacs/lisp/emacs-lisp/main-thread.el
+--- a/lisp/emacs-lisp/main-thread.el
++++ b/lisp/emacs-lisp/main-thread.el
+@@ -0,0 +1,78 @@
++;;; main-thread.el --- GNU's mutexes and condition variables, for one thread  -*- lexical-binding: t -*-
++
++;; Part of neomacs's port of romacs; GPLv3 or later, as romacs.
++
++;;; Commentary:
++
++;; This VM is GNU built without threads: `main-thread' is nil and there is
++;; no `make-thread', `current-thread' or `threads' feature, so code that
++;; asks takes its single-threaded path.  Packages still make mutexes and
++;; condition variables at load time (lsp-mode's `lsp-json-rpc-mutex'), so
++;; those are GNU's thread.c objects for the one thread there is, with its
++;; owner rules.  Waiting on a condition variable, which only another thread
++;; could end, signals instead of blocking forever.
++
++;;; Code:
++
++(defconst main-thread--self (make-symbol "main-thread")
++  "The owner of a mutex the one thread holds.")
++
++(defun make-mutex (&optional name)
++  "Create a mutex named NAME."
++  (record 'mutex name nil 0))
++
++(defun mutexp (object)
++  "Return t if OBJECT is a mutex."
++  (eq (type-of object) 'mutex))
++
++(defun mutex-name (mutex)
++  "Return the name of MUTEX."
++  (aref mutex 1))
++
++(defun mutex-lock (mutex)
++  "Acquire MUTEX; the thread may hold it already, recursively."
++  (aset mutex 2 main-thread--self)
++  (aset mutex 3 (1+ (aref mutex 3)))
++  nil)
++
++(defun mutex-unlock (mutex)
++  "Release MUTEX once."
++  (unless (eq (aref mutex 2) main-thread--self)
++    (error "Cannot unlock mutex owned by another thread"))
++  (when (zerop (aset mutex 3 (1- (aref mutex 3))))
++    (aset mutex 2 nil))
++  nil)
++
++(defun make-condition-variable (mutex &optional name)
++  "Make a condition variable associated with MUTEX, named NAME."
++  (record 'condition-variable mutex name))
++
++(defun condition-variable-p (object)
++  "Return t if OBJECT is a condition variable."
++  (eq (type-of object) 'condition-variable))
++
++(defun condition-mutex (cond)
++  "Return the mutex associated with condition variable COND."
++  (aref cond 1))
++
++(defun condition-name (cond)
++  "Return the name of condition variable COND."
++  (aref cond 2))
++
++(defun main-thread--held (cond)
++  (unless (eq (aref (condition-mutex cond) 2) main-thread--self)
++    (error "Condition variable’s mutex is not held by current thread")))
++
++(defun condition-notify (cond &optional _all)
++  "Notify COND: no other thread waits on it."
++  (main-thread--held cond)
++  nil)
++
++(defun condition-wait (cond)
++  "Wait for COND to be notified, which only another thread could do."
++  (main-thread--held cond)
++  (error "condition-wait: no other thread exists to notify it"))
++
++(provide 'main-thread)
++
++;;; main-thread.el ends here
+diff --color -ruN base/romacs/lisp/emacs-lisp/romacs-cl-print.el romacs/lisp/emacs-lisp/romacs-cl-print.el
+--- a/lisp/emacs-lisp/romacs-cl-print.el
++++ b/lisp/emacs-lisp/romacs-cl-print.el
+@@ -1,4 +1,4 @@
+-;;; romacs-cl-print.el --- Private closure printing for GNU cl-print
++;;; romacs-cl-print.el --- Private closure printing for GNU cl-print  -*- lexical-binding: t -*-
+ ;; SPDX-License-Identifier: GPL-3.0-or-later
+ ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+ 
+diff --color -ruN base/romacs/lisp/emacs-lisp/romacs-ert-batch.el romacs/lisp/emacs-lisp/romacs-ert-batch.el
+--- a/lisp/emacs-lisp/romacs-ert-batch.el
++++ b/lisp/emacs-lisp/romacs-ert-batch.el
+@@ -1,4 +1,4 @@
+-;;; romacs-ert-batch.el --- GNU ERT for Romacs batch processes
++;;; romacs-ert-batch.el --- GNU ERT for Romacs batch processes  -*- lexical-binding: t -*-
+ ;; Copyright (C) 2007-2026 Free Software Foundation, Inc.
+ ;; SPDX-License-Identifier: GPL-3.0-or-later
+ ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+diff --color -ruN base/romacs/lisp/emacs-lisp/romacs-function-documentation.el romacs/lisp/emacs-lisp/romacs-function-documentation.el
+--- a/lisp/emacs-lisp/romacs-function-documentation.el
++++ b/lisp/emacs-lisp/romacs-function-documentation.el
+@@ -1,4 +1,4 @@
+-;;; romacs-function-documentation.el --- Private closure documentation bridge
++;;; romacs-function-documentation.el --- Private closure documentation bridge  -*- lexical-binding: t -*-
+ ;; SPDX-License-Identifier: GPL-3.0-or-later
+ ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+ 
+diff --color -ruN base/romacs/lisp/net/tramp.el romacs/lisp/net/tramp.el
+--- a/lisp/net/tramp.el
++++ b/lisp/net/tramp.el
+@@ -68,6 +68,13 @@
+ (defvar tramp-version "romacs-remote-1.0"
+   "Version identifier for TRAMP compatibility.")
+ 
++;; GNU TRAMP's method table, which packages read (treemacs maps its
++;; method names when tramp loads).  The methods `romacs-remote-file-name-regexp'
++;; accepts, with no TRAMP connection parameters: romacs-remote connects natively.
++(defvar tramp-methods
++  (mapcar #'list '("ssh" "sshx" "scp" "scpx" "rsync" "tailscale" "ts" "docker" "podman"))
++  "Alist of the methods `romacs-remote' handles, as GNU TRAMP's `tramp-methods'.")
++
+ (cl-defstruct (tramp-file-name
+                (:constructor make-tramp-file-name
+                              (&key method user domain host port localname hop)))
+@@ -96,6 +103,23 @@
+      :host (nth 2 parts)
+      :port (and (nth 3 parts) (number-to-string (nth 3 parts)))
+      :localname (nth 4 parts))))
++
++(defmacro with-parsed-tramp-file-name (filename var &rest body)
++  "Parse a Tramp filename and make components available in the body.
++GNU TRAMP's: VAR (or `v') is bound to the `tramp-file-name' of FILENAME,
++and VAR-method, VAR-user, ... (or `method', `user', ...) to its slots."
++  (declare (indent 2) (debug t))
++  (let ((bindings
++         (mapcar
++          (lambda (elem)
++            `(,(if var (intern (format "%s-%s" var elem)) elem)
++              (,(intern (format "tramp-file-name-%s" elem))
++               ,(or var 'v))))
++          (cdr (mapcar #'car (cl-struct-slot-info 'tramp-file-name))))))
++    `(let* ((,(or var 'v) (tramp-dissect-file-name ,filename))
++            ,@bindings)
++       (ignore ,@(mapcar #'car bindings))
++       ,@body)))
+ 
+ ;;;###autoload
+ (defun tramp-make-tramp-file-name (vec &optional localname _hop)
+diff --color -ruN base/romacs/lisp/session/romacs-loadup-bootstrap.el romacs/lisp/session/romacs-loadup-bootstrap.el
+--- a/lisp/session/romacs-loadup-bootstrap.el
++++ b/lisp/session/romacs-loadup-bootstrap.el
+@@ -1,4 +1,4 @@
+-;;; romacs-loadup-bootstrap.el --- GNU loadup as source, for package suites
++;;; romacs-loadup-bootstrap.el --- GNU loadup as source, for package suites  -*- lexical-binding: t -*-
+ ;; SPDX-License-Identifier: GPL-3.0-or-later
+ ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+ 
+@@ -69,6 +69,8 @@
+ (load "cus-face.el" nil t t)
+ (load "faces.el" nil t t)
+ (load "loaddefs.el" nil t t)
++;; Autoloads of the GNU libraries neomacs restores (tools/restore-gnu-lisp.py).
++(load "neomacs-restored-loaddefs.el" nil t t)
+ (load "button.el" nil t t)
+ ;; loadup.el: add-hook is interpreted here, so gv is required now.
+ (require 'gv)
+@@ -232,6 +234,11 @@
+ (load "newcomment.el" nil t t)
+ (load "replace.el" nil t t)
+ (load "emacs-lisp/tabulated-list.el" nil t t)
++;; GNU preloads buff-menu next (loadup.el); packages assume its
++;; `Buffer-menu-mode-map' and friends.  Taken from GNU 31.2 (neomacs).
++(load "buff-menu.el" nil t t)
++;; GNU's mutexes and condition variables, for the one thread (neomacs).
++(load "emacs-lisp/main-thread.el" nil t t)
+ ;; loadup.el's window-system block (loadup.el:290-298): Romacs is a
+ ;; graphical machine, and pinned GNU, a graphical build, preloads it in
+ ;; batch too.  Then dynamic-setting (loadup.el:300), which GNU's
+diff --color -ruN base/romacs/lisp/simple.el romacs/lisp/simple.el
+--- a/lisp/simple.el
++++ b/lisp/simple.el
+@@ -7978,6 +7978,141 @@
+   "Move ARG buffer lines forward, as `line-move' does without `line-move-visual'."
+   (let ((line-move-visual nil)) (line-move arg noerror)))
+ 
++;; GNU's, from simple.el of GNU 31.2 (neomacs): `line-move' above is
++;; native, but evil calls these two directly.
++(defun line-move-finish (column opoint forward &optional not-ipmh)
++  (let ((repeat t))
++    (while repeat
++      ;; Set REPEAT to t to repeat the whole thing.
++      (setq repeat nil)
++
++      (let (new
++	    (old (point))
++	    (line-beg (line-beginning-position))
++	    (line-end
++	     ;; Compute the end of the line
++	     ;; ignoring effectively invisible newlines.
++	     (save-excursion
++	       ;; Like end-of-line but ignores fields.
++	       (skip-chars-forward "^\n")
++	       (while (and (not (eobp)) (invisible-p (point)))
++		 (goto-char (next-char-property-change (point)))
++		 (skip-chars-forward "^\n"))
++	       (point))))
++
++	;; Move to the desired column.
++        (if (and line-move-visual
++                 (not noninteractive)
++                 (not (or truncate-lines (truncated-partial-width-window-p))))
++            ;; Under line-move-visual, goal-column should be
++            ;; interpreted in units of the frame's canonical character
++            ;; width, which is exactly what vertical-motion does.
++            (vertical-motion (cons column 0))
++          (line-move-to-column (truncate column)))
++
++	;; Corner case: suppose we start out in a field boundary in
++	;; the middle of a continued line.  When we get to
++	;; line-move-finish, point is at the start of a new *screen*
++	;; line but the same text line; then line-move-to-column would
++	;; move us backwards.  Test using C-n with point on the "x" in
++	;;   (insert "a" (propertize "x" 'field t) (make-string 89 ?y))
++	(and forward
++	     (< (point) old)
++	     (goto-char old))
++
++	(setq new (point))
++
++	;; Process intangibility within a line.
++	;; With inhibit-point-motion-hooks bound to nil, a call to
++	;; goto-char moves point past intangible text.
++
++	;; However, inhibit-point-motion-hooks controls both the
++	;; intangibility and the point-entered/point-left hooks.  The
++	;; following hack avoids calling the point-* hooks
++	;; unnecessarily.  Note that we move *forward* past intangible
++	;; text when the initial and final points are the same.
++	(goto-char new)
++	(with-suppressed-warnings ((obsolete inhibit-point-motion-hooks))
++	  (let ((inhibit-point-motion-hooks (not not-ipmh)))
++	    (goto-char new)
++
++	    ;; If intangibility moves us to a different (later) place
++	    ;; in the same line, use that as the destination.
++	    (if (<= (point) line-end)
++	        (setq new (point))
++	      ;; If that position is "too late",
++	      ;; try the previous allowable position.
++	      ;; See if it is ok.
++	      (backward-char)
++	      (if (if forward
++		      ;; If going forward, don't accept the previous
++		      ;; allowable position if it is before the target line.
++		      (< line-beg (point))
++		    ;; If going backward, don't accept the previous
++		    ;; allowable position if it is still after the target line.
++		    (<= (point) line-end))
++		  (setq new (point))
++		;; As a last resort, use the end of the line.
++		(setq new line-end)))))
++
++	;; Now move to the updated destination, processing fields
++	;; as well as intangibility.
++	(goto-char opoint)
++	(with-suppressed-warnings ((obsolete inhibit-point-motion-hooks))
++	  (let ((inhibit-point-motion-hooks (not not-ipmh)))
++	    (goto-char
++	     ;; Ignore field boundaries if the initial and final
++	     ;; positions have the same `field' property, even if the
++	     ;; fields are non-contiguous.  This seems to be "nicer"
++	     ;; behavior in many situations.
++	     (if (eq (get-char-property new 'field)
++		     (get-char-property opoint 'field))
++		 new
++	       (constrain-to-field new opoint t t
++				   'inhibit-line-move-field-capture)))))
++
++	;; If all this moved us to a different line,
++	;; retry everything within that new line.
++	(when (or (< (point) line-beg) (> (point) line-end))
++	  ;; Repeat the intangibility and field processing.
++	  (setq repeat t))))))
++
++(defun line-move-to-column (col)
++  "Try to find column COL, considering invisibility.
++This function works only in certain cases,
++because what we really need is for `move-to-column'
++and `current-column' to be able to ignore invisible text."
++  (if (zerop col)
++      (beginning-of-line)
++    (move-to-column col))
++
++  (when (and line-move-ignore-invisible
++	     (not (bolp)) (invisible-p (1- (point))))
++    (let ((normal-location (point))
++	  (normal-column (current-column)))
++      ;; If the following character is currently invisible,
++      ;; skip all characters with that same `invisible' property value.
++      (while (and (not (eobp))
++		  (invisible-p (point)))
++	(goto-char (next-char-property-change (point))))
++      ;; Have we advanced to a larger column position?
++      (if (> (current-column) normal-column)
++	  ;; We have made some progress towards the desired column.
++	  ;; See if we can make any further progress.
++	  (line-move-to-column (+ (current-column) (- col normal-column)))
++	;; Otherwise, go to the place we originally found
++	;; and move back over invisible text.
++	;; that will get us to the same place on the screen
++	;; but with a more reasonable buffer position.
++	(goto-char normal-location)
++	(let ((line-beg
++               ;; We want the real line beginning, so it's consistent
++               ;; with bolp below, otherwise we might infloop.
++               (let ((inhibit-field-text-motion t))
++                 (line-beginning-position))))
++	  (while (and (not (bolp)) (invisible-p (1- (point))))
++	    (goto-char (previous-char-property-change (point) line-beg))))))))
++
+ (defun move-end-of-line (arg)
+   "Move point to end of current line as displayed.
+ With argument ARG not nil or 1, move forward ARG - 1 lines first.

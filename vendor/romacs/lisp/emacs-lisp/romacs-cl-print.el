@@ -1,4 +1,4 @@
-;;; romacs-cl-print.el --- Private closure printing for GNU cl-print
+;;; romacs-cl-print.el --- Private closure printing for GNU cl-print  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 

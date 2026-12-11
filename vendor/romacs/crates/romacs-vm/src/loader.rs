@@ -302,14 +302,14 @@ impl Vm {
     /// NAME's source file on `load-path`, and whether it was found by adding `.el`: a
     /// load GNU would satisfy with an `.elc` first when there is one
     /// (lread.c openp over `load-suffixes`).
-    pub(super) fn source_path(&mut self, name: &str, nosuffix: bool) -> Result<Option<(PathBuf, bool)>> {
+    pub(super) fn source_path(&mut self, name: &str, nosuffix: bool, must_suffix: bool) -> Result<Option<(PathBuf, bool)>> {
         // A compile process records each resolution, not its probes: a
         // load of its artifact resolves the name again on the `load-path'
         // then in force (`compiled_lisp').
         if crate::host::mode() != crate::host::Mode::Record {
-            return self.resolve_source(name, nosuffix);
+            return self.resolve_source(name, nosuffix, must_suffix);
         }
-        let found = crate::host::unrecorded(|| self.resolve_source(name, nosuffix))?;
+        let found = crate::host::unrecorded(|| self.resolve_source(name, nosuffix, must_suffix))?;
         {
             crate::host::record("resolved", serde_json::json!({"name": name, "nosuffix": nosuffix,
                 "path": found.as_ref().map(|(p, _)| p.to_string_lossy())}));
@@ -353,7 +353,7 @@ impl Vm {
         }
         Ok(roots)
     }
-    fn resolve_source(&mut self, name: &str, nosuffix: bool) -> Result<Option<(PathBuf, bool)>> {
+    fn resolve_source(&mut self, name: &str, nosuffix: bool, must_suffix: bool) -> Result<Option<(PathBuf, bool)>> {
         // lread.c openp: a name under `~' is absolute, expanded through
         // the user's home, never looked up along `load-path'.
         let expanded = self.expand_home_name(name)?;
@@ -364,7 +364,7 @@ impl Vm {
         } else {
             self.load_path_roots()?.into_iter().map(PathBuf::from).collect()
         };
-        Ok(find_source(&roots, path, nosuffix))
+        Ok(find_source(&roots, path, nosuffix, must_suffix))
     }
     /// `featurep`, and the bootstrap's `#:vm2-provide`: data only, so no Lisp
     /// runs (the `provide` Lisp calls runs `after-load-alist` as a continuation,
@@ -435,12 +435,10 @@ impl Vm {
         let name = self.source_string(args[0])?.to_owned();
         let noerror = args.get(1).is_some_and(|v| *v != Value::NIL);
         let nosuffix = args.get(3).is_some_and(|v| *v != Value::NIL);
-        let Some((path, suffixed)) = self.source_path(&name, nosuffix)? else {
+        let must_suffix = args.get(4).is_some_and(|v| *v != Value::NIL);
+        let Some((path, suffixed)) = self.source_path(&name, nosuffix, must_suffix)? else {
             return if noerror { Ok(None) } else { Err(format!("file missing: {name}")) };
         };
-        if args.get(4).is_some_and(|v| *v != Value::NIL) && path.extension().is_none() {
-            return Err("load mustsuffix requires a source suffix".into());
-        }
         Ok(Some((path, suffixed)))
     }
     /// `require` up to its load: the file, rooted, and NOERROR and MUST-SUFFIX
@@ -648,7 +646,7 @@ impl Vm {
     }
     /// Enter a source load of PATH: among the loads in progress, in its regime.
     /// What it replaces goes back with `Self::leave_regime`.
-    fn enter_source_regime(&mut self, path: &Path, explicit: bool) {
+    fn enter_source_regime(&mut self, path: &Path, explicit: bool, lexical: bool) {
         self.loader.active.push(path.to_owned());
         // GNU readevalloop (src/lread.c:2183-2188) decides ONCE per load:
         // forms are eagerly macroexpanded only if `internal-macroexpand-for-
@@ -661,8 +659,10 @@ impl Vm {
         // GNU's readevalloop interprets a file it reads as source: its
         // `let's decide as they bind (VM2-LATE-SPECIAL1).
         let interpreting = self.gnu_interprets(path, explicit);
-        let dynamic = self.mutator.dynamic_scope;
-        self.enter_regime(lazy, interpreting, dynamic);
+        // readevalloop binds `lexical-binding' to the file's cookie
+        // (lread.c lisp_file_lexical_cookie): a file without one, or with
+        // `lexical-binding: nil', reads dynamically, as GNU 31's default.
+        self.enter_regime(lazy, interpreting, !lexical);
     }
     /// Enter a readevalloop's regime: LAZY when its forms are not expanded
     /// eagerly, INTERPRETING when GNU interprets them, DYNAMIC for dynamic
@@ -895,14 +895,15 @@ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compil
 fn load_source<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, (named, path): (&str, &Path), (source, explicit): (&[u8], bool), values: &RootFrame, out: Out<'_>) -> Result<()> {
     file_shorthands(m, gc.by_ref(), source, (values, LOAD_SHORTHANDS))?;
     let (outer, history_slot) = m.leaf((), |vm, ()| (vm.mutator.dynamic.len(), vm.slot("current-load-list")));
-    let inner = match bind_source_load(m, gc.by_ref(), values) {
+    let lexical = lexical_cookie(source);
+    let inner = match bind_source_load(m, gc.by_ref(), values, lexical) {
         Ok(inner) => inner,
         Err(error) => {
             crate::threaded::unwind_to(m, gc, outer);
             return Err(error);
         }
     };
-    m.leaf((path, explicit), |vm, (path, explicit)| vm.enter_source_regime(path, explicit));
+    m.leaf((path, explicit, lexical), |vm, (path, explicit, lexical)| vm.enter_source_regime(path, explicit, lexical));
     let evaluated = eval_file_forms(m, gc.by_ref(), path, source, history_slot, out);
     m.leaf((), |vm, ()| vm.leave_regime());
     let result = leave_bindings(m, gc.by_ref(), inner, evaluated);
@@ -913,16 +914,33 @@ fn load_source<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, (named, path): (&
     m.leaf((), |vm, ()| { vm.loader.active.pop(); });
     result
 }
-fn bind_source_load<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, values: &RootFrame) -> Result<usize> {
-    if m.leaf((), |vm, ()| vm.loader.in_artifact > 0) {
-        bind_named(m, gc.by_ref(), values, &[("lexical-binding", LOAD_T)])?;
-    }
+fn bind_source_load<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, values: &RootFrame, lexical: bool) -> Result<usize> {
+    bind_named(m, gc.by_ref(), values, &[("lexical-binding", if lexical { LOAD_T } else { LOAD_NIL })])?;
     bind_named(m, gc.by_ref(), values, &[("lread--unescaped-character-literals", LOAD_NIL), ("load-in-progress", LOAD_T)])?;
     let inner = m.leaf((), |vm, ()| vm.mutator.dynamic.len());
     m.leaf(values, Vm::load_history_values)?;
     bind_named(m, gc, values, &[("inhibit-file-name-operation", LOAD_NIL), ("load-file-name", LOAD_FILE), ("load-true-file-name", LOAD_FILE),
         ("read-symbol-shorthands", LOAD_SHORTHANDS), ("macroexp--dynvars", LOAD_DYNVARS), ("current-load-list", LOAD_HISTORY)])?;
     Ok(inner)
+}
+/// lread.c lisp_file_lexical_cookie: whether SOURCE's `-*-' line (its
+/// second line after a `#!' one) sets `lexical-binding' to other than nil.
+/// A file without the cookie reads dynamically, GNU 31's default
+/// (`internal--get-default-lexical-binding' returns nil there).
+pub(crate) fn lexical_cookie(source: &[u8]) -> bool {
+    let mut lines = source.split(|&b| b == b'\n');
+    let Some(mut line) = lines.next() else { return false };
+    if line.starts_with(b"#!") {
+        let Some(next) = lines.next() else { return false };
+        line = next;
+    }
+    let text = String::from_utf8_lossy(line);
+    let Some(start) = text.find("-*-").map(|at| at + 3) else { return false };
+    let end = text[start..].find("-*-").map_or(text.len(), |at| start + at);
+    let Some(at) = text[start..end].find("lexical-binding:") else { return false };
+    let value: String = text[start + at + "lexical-binding:".len()..end].trim_start()
+        .chars().take_while(|c| !c.is_whitespace() && *c != ';').collect();
+    value != "nil"
 }
 /// Read and evaluate SOURCE's forms, the last one's value going to OUT.
 fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, source: &[u8], history_slot: usize, out: Out<'_>) -> Result<()> {
@@ -1317,11 +1335,19 @@ pub(crate) fn leave_bindings<'b, T>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, mark
 /// The library PATH (absolute, or relative to each of ROOTS in turn) as a
 /// load finds it (lread.c openp): `PATH.el', then PATH unless NOSUFFIX,
 /// and whether the suffix was added.
-pub(crate) fn find_source(roots: &[PathBuf], path: &Path, nosuffix: bool) -> Option<(PathBuf, bool)> {
+/// lread.c openp over ROOTS: PATH as is under NOSUFFIX, else PATH.el then
+/// PATH, but PATH alone only when it carries a suffix if MUST_SUFFIX (Fload:
+/// "don't accept just FILE unless it ends in one of those suffixes"), so a
+/// suffixless file of that name (Doom's bin/org-capture) is passed over and
+/// the search goes on.
+pub(crate) fn find_source(roots: &[PathBuf], path: &Path, nosuffix: bool, must_suffix: bool) -> Option<(PathBuf, bool)> {
+    let suffixed = path.extension().is_some_and(|e| e == "el" || e == "elc");
     for root in roots {
         let base = root.join(path);
         let candidates = if nosuffix {
             vec![base]
+        } else if must_suffix && !suffixed {
+            vec![PathBuf::from(format!("{}.el", base.display()))]
         } else {
             vec![PathBuf::from(format!("{}.el", base.display())), base]
         };

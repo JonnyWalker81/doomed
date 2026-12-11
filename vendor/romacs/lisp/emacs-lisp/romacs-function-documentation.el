@@ -1,4 +1,4 @@
-;;; romacs-function-documentation.el --- Private closure documentation bridge
+;;; romacs-function-documentation.el --- Private closure documentation bridge  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 

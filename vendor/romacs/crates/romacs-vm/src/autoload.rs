@@ -207,7 +207,7 @@ impl Vm {
     /// name; None when NOERROR found none.
     fn queued_source(&mut self, file: Value, noerror: bool, must_suffix: bool) -> Result<Option<(std::path::PathBuf, bool)>> {
         let name = self.source_string(file)?.to_owned();
-        let Some((path, suffixed)) = self.source_path(&name, false)? else {
+        let Some((path, suffixed)) = self.source_path(&name, false, must_suffix)? else {
             if noerror {
                 return Ok(None);
             }
@@ -215,9 +215,6 @@ impl Vm {
             let reason = self.literal(&Form::String("No such file or directory".into()))?;
             return Err(self.signal_error("file-missing", &[text, reason, file], format!("file missing: {name}")));
         };
-        if must_suffix && path.extension().is_none() {
-            return Err("load mustsuffix requires a source suffix".into());
-        }
         Ok(Some((path, suffixed)))
     }
     /// GNU `un_autoload`: undo the current level's records, newest first.

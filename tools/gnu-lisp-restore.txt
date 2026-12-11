@@ -1,0 +1,25 @@
+# GNU Emacs libraries romacs dropped that the Doom config's packages need.
+# Roots only; tools/restore-gnu-lisp.py adds what they require.  Evidence:
+# hard `(require 'X)` in the installed packages (tools/doom-batch.py runs).
+buff-menu       # GNU preloads it (loadup.el); Doom's popup module binds its map
+term            # vterm, eat, evil-collection, multi-term
+term/xterm      # vterm, eat; the terminal session's init for TERM=xterm*
+term/tty-colors # GNU preloads it (loadup.el); xterm.el's colours, the tty session requires it
+term/tmux       # tty-run-terminal-initialization for TERM=tmux*, screen*, rxvt*, linux, st*, konsole*
+term/screen
+term/rxvt
+term/linux
+term/st
+term/konsole
+calc/calc       # org (calc links), uuidgen via calc-ext
+calc/calc-ext
+gnus/gnus-sum   # org's default org-modules (ol-gnus)
+vc/vc-hg        # diff-hl (vc-gutter) requires it
+net/rcirc       # doom-modeline reads rcirc-track-minor-mode
+doc-view        # org, evil-collection
+net/eww         # org (ol-eww), evil-collection
+ido             # lsp-mode
+calendar/appt   # excorporate
+net/soap-client # org-jira, excorporate
+# Not restored: nxml (expand-region's nxml expansions, org's ODT export):
+# romacs replaced it with sgml-mode's xml-mode and aliases nxml-mode to it.

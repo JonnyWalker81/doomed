@@ -1,4 +1,4 @@
-;;; romacs-ert-batch.el --- GNU ERT for Romacs batch processes
+;;; romacs-ert-batch.el --- GNU ERT for Romacs batch processes  -*- lexical-binding: t -*-
 ;; Copyright (C) 2007-2026 Free Software Foundation, Inc.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
