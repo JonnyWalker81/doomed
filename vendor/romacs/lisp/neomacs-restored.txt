@@ -98,3 +98,4 @@ term/tmux
 term/tty-colors
 term/xterm
 vc/vc-hg
+vc/vc-svn

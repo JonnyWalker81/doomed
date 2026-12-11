@@ -11,7 +11,7 @@ config's outside effects.  --print writes the environment and argv instead,
 one `KEY=VALUE` per line then the argv, for a harness to start it itself.
 Paths come from the same variables as tools/doom-batch.py's.
 """
-import importlib.util, os, re, shlex, shutil, sys
+import fcntl, importlib.util, os, re, shlex, shutil, sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -43,7 +43,15 @@ def argv(emacs="neomacs", args=()):
 
 
 def prepare():
-    """The sandbox and the neomacs profile, idempotently (tools/doom-batch.py's setup)."""
+    """The sandbox and the neomacs profile, idempotently (tools/doom-batch.py's
+    setup), one caller at a time: setup rewrites the profile in place."""
+    batch.SANDBOX_HOME.mkdir(parents=True, exist_ok=True)
+    with open(batch.SANDBOX_HOME / ".doom-tty.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _prepare()
+
+
+def _prepare():
     batch.setup()
     # A ~/.emacs.d shadows ~/.config/emacs (startup.el `startup--xdg-or-homedot');
     # a session that started before the XDG variables were pinned left one.

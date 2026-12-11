@@ -39,6 +39,14 @@
   ;; leaves to xt-mouse.el's `xterm-mouse-mode': term/xterm.el's init, which
   ;; turns that mode on unless it was called, must leave them to the host.
   (defvar xterm-mouse-mode-called t)
+  ;; frame.c make-terminal-frame, which `tty-create-frame-with-faces' calls
+  ;; for every `make-frame' on a terminal: GNU 31 draws a child frame
+  ;; (`parent-frame') over its parent, as corfu's popup needs; the VM's
+  ;; frames do the same. One terminal shows one top-level frame here.
+  (defun make-terminal-frame (parameters)
+    (if (frame-live-p (alist-get 'parent-frame parameters))
+        (romacs--create-frame parameters)
+      (error "neomacs shows one top-level frame on a terminal")))
   ;; term.c init_tty: a terminal's speed, which isearch and others consult.
   (setq baud-rate 38400)
   ;; startup.el command-line: the delayed settings take their standard

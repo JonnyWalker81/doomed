@@ -1191,6 +1191,18 @@ use in that buffer.
         (vc-hg-registered file))))
 (register-definition-prefixes "vc-hg" '("vc-hg-"))
 
+;;; Generated autoloads from vc/vc-svn.el
+
+ (defun vc-svn-registered (f)
+  (let ((admin-dir (cond ((and (eq system-type 'windows-nt)
+                               (getenv "SVN_ASP_DOT_NET_HACK"))
+                          "_svn")
+                         (t ".svn"))))
+    (when (vc-find-root f admin-dir)
+      (load "vc-svn" nil t)
+      (vc-svn-registered f))))
+(register-definition-prefixes "vc-svn" '("vc-svn-"))
+
 ;;; Generated autoloads from nxml/xsd-regexp.el
 
 (register-definition-prefixes "xsd-regexp" '("xsdre-"))

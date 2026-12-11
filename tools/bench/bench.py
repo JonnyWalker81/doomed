@@ -165,6 +165,13 @@ def _own_cpu_ms(pid: int) -> float:
     return (ti.user + ti.system) * _tb.numer / _tb.denom / 1e6
 
 
+def descendants(pid: int) -> list:
+    buf = (ctypes.c_int * 64)()
+    n = _libc.proc_listchildpids(pid, buf, ctypes.sizeof(buf))
+    kids = [c for c in list(buf)[:max(n, 0)] if c > 0]
+    return kids + [g for c in kids for g in descendants(c)]
+
+
 def proc_cpu_ms(pid: int) -> float:
     """CPU of the process and its live descendants. nvim's TUI is a client process that spawns the
     editor core as a child (`nvim --embed`), so the child pid alone misses almost all of the work."""
@@ -348,6 +355,14 @@ class Session:
                 os.write(self.fd, self.graceful)
                 self.wait_exit(4.0)
             except OSError:
+                pass
+        # nvim's TUI client spawns the editor core (`nvim --embed`) as a child; killing only the client
+        # orphans the core. Collect the whole tree first, then kill it all.
+        tree = descendants(self.pid) if self.status is None else []
+        for victim in tree:
+            try:
+                os.kill(victim, signal.SIGKILL)
+            except ProcessLookupError:
                 pass
         if self.status is None:
             try:

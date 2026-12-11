@@ -15,6 +15,7 @@ calc/calc       # org (calc links), uuidgen via calc-ext
 calc/calc-ext
 gnus/gnus-sum   # org's default org-modules (ol-gnus)
 vc/vc-hg        # diff-hl (vc-gutter) requires it
+vc/vc-svn       # vc-handled-backends names SVN: each file visit loads it (VC refresh error)
 net/rcirc       # doom-modeline reads rcirc-track-minor-mode
 doc-view        # org, evil-collection
 net/eww         # org (ol-eww), evil-collection

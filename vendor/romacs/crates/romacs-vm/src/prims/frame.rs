@@ -842,6 +842,19 @@ fn frame_fringe_width(cx; optional frame: Value) {
     Ok(Value::integer(if shown { i64::from(left + right) } else { 0 }).unwrap())
 }}
 
+// The frame's FRAME_SCROLL_BAR_AREA_WIDTH and _HEIGHT. Romacs draws no
+// scroll bars (frame.rs:675), so every live frame's are none.
+defsubr! { name = "frame-scroll-bar-width", gnu = "frame.c:frame-scroll-bar-width", effect = Reads,
+fn frame_scroll_bar_width(cx; optional frame: Value) {
+    cx.windows().decode_live_frame(frame)?;
+    Ok(Value::integer(0).unwrap())
+}}
+defsubr! { name = "frame-scroll-bar-height", gnu = "frame.c:frame-scroll-bar-height", effect = Reads,
+fn frame_scroll_bar_height(cx; optional frame: Value) {
+    cx.windows().decode_live_frame(frame)?;
+    Ok(Value::integer(0).unwrap())
+}}
+
 defsubr! { name = "terminal-name", gnu = "terminal.c:517", effect = Reads,
 fn terminal_name(cx; optional terminal: Value) {
     let (name, _) = cx.windows().terminal_name(terminal)?;

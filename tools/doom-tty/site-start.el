@@ -13,3 +13,18 @@
   (advice-add name :override
               (lambda (&rest _) (message "doom-sandbox: skipped %s" name) nil)
               '((name . doom-sandbox))))
+
+;; tools/tty-check/doom_check.py's planted config error: the user's
+;; config.el signals as it finishes loading, as a broken config would, and
+;; the session must go on as GNU+Doom's does.  Doom loads it by DOOMDIR's
+;; true name.  (`doom-load' drops the error unless the file's true name is
+;; under `doom-user-dir', which a home-manager link into /nix/store is
+;; not: GNU and neomacs both go on silently with the user's config.)
+(when (getenv "DOOM_TTY_PLANT_CONFIG_ERROR")
+  (advice-add 'load :after
+              (lambda (file &rest _)
+                (when (and (equal (file-name-base file) "config")
+                           (string-prefix-p (file-truename (file-name-as-directory (getenv "DOOMDIR"))) file))
+                  (message "doom-tty: raising the planted config error")
+                  (error "doom-tty planted config error")))
+              '((name . doom-tty-plant))))
