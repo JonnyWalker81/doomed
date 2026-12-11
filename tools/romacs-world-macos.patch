@@ -1,0 +1,280 @@
+diff --color -ruN a/crates/romacs-vm/src/host/record.rs b/crates/romacs-vm/src/host/record.rs
+--- a/crates/romacs-vm/src/host/record.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/host/record.rs	2026-12-10 19:40:51
+@@ -633,6 +633,9 @@
+         "fs-type" => { let _ = fs::filesystem_type(&path); }
+         "dir-flags" => { let _ = fs::directory_flags(&path); }
+         "acl" => { let _ = fs::posix_acl(&path); }
++        // The macOS port's volume probe (fs.rs `case_sensitive`).
++        #[cfg(target_os = "macos")]
++        "case-sensitive" => { let _ = fs::case_sensitive(&path); }
+         access => {
+             let mut words = access.strip_prefix("access ")?.split(' ');
+             let mode = words.next()?.parse().ok()?;
+diff --color -ruN a/crates/romacs-vm/src/world/arena/map.rs b/crates/romacs-vm/src/world/arena/map.rs
+--- a/crates/romacs-vm/src/world/arena/map.rs	2026-12-10 20:09:51
++++ b/crates/romacs-vm/src/world/arena/map.rs	2026-12-10 19:45:25
+@@ -37,7 +37,12 @@
+ /// it is: under one that holds less than the arenas themselves nothing is
+ /// tried, and the chunks stop where the limit is reached.
+ pub(super) fn reserve_window() {
+-    if super::reserve() != Some(RESERVE) {
++    // macOS's kernel takes ~1 ms to map, and as long again to tear down at
++    // exit, each TiB reserved: the window's 40 would add ~90 ms of system
++    // time to every process (measured). Its mmap places nothing this high
++    // unasked (libraries, heaps and stacks lie below a few TiB), so nothing
++    // is reserved there, and every range is mapped only where nothing is.
++    if cfg!(not(target_os = "linux")) || super::reserve() != Some(RESERVE) {
+         return;
+     }
+     let mut bits = 0u64;
+diff --color -ruN a/crates/romacs-vm/src/world/arena/write.rs b/crates/romacs-vm/src/world/arena/write.rs
+--- a/crates/romacs-vm/src/world/arena/write.rs	2026-12-10 20:09:51
++++ b/crates/romacs-vm/src/world/arena/write.rs	2026-12-10 19:42:38
+@@ -29,15 +29,21 @@
+     let Some(backing) = BACKING.get().filter(|_| IMAGE_ARENA.get().is_none()) else {
+         return Err(std::io::Error::other("only a builder's file-backed arena can be written as an image"));
+     };
++    drop(BUFFER.lock());
+     let mut locked = Locked::take();
+     let Some(mut heap) = locked.heap(&FIRST_ARENA) else {
+         return Err(std::io::Error::other("the arena is not this process's heap"));
+     };
+     scrub(&mut heap);
+-    fields.len = heap.top - heap.base;
++    // The image is mapped back in the system's pages, 16 KiB on Apple
++    // silicon: its length is a whole number of them, zero past the top.
++    let used = heap.top - heap.base;
++    fields.len = used.next_multiple_of(rustix::param::page_size().max(PAGE));
+     let saved = heap.image;
+     heap.image = fields;
+-    let result = copy_extents(backing.as_fd(), file.as_fd(), fields.len);
++    let result = copy_extents(backing.as_fd(), file.as_fd(), used)
++        // HOST(rustix::file, thread, escape): sizes the image file the builder opened through host
++        .and_then(|()| Ok(rustix::fs::ftruncate(file.as_fd(), fields.len as u64)?));
+     heap.image = saved;
+     drop(locked);
+     result.map(|()| fields.len)
+@@ -92,11 +98,15 @@
+     Ok(rustix::fs::ftruncate(to, len)?)
+ }
+ 
++/// `copy_range`'s buffer. Where std's mutex is a pthread one made at its
++/// first lock (macOS), that lock allocates: `write_image` locks it once
++/// before it takes the allocator's lock.
++static BUFFER: std::sync::Mutex<[u8; 1 << 20]> = std::sync::Mutex::new([0; 1 << 20]);
++
+ /// Bytes START..END of FROM to the same offsets of TO: by the kernel, or
+ /// through a buffer of this module's where it cannot copy between them.
+ /// The caller holds the allocator's lock, so nothing here may allocate.
+ fn copy_range(from: BorrowedFd<'_>, to: BorrowedFd<'_>, start: u64, end: u64) -> std::io::Result<()> {
+-    static BUFFER: std::sync::Mutex<[u8; 1 << 20]> = std::sync::Mutex::new([0; 1 << 20]);
+     let ended = || std::io::Error::other("the backing file ended early");
+     let mut at = start;
+     while at < end {
+diff --color -ruN a/crates/romacs-vm/src/world/arena.rs b/crates/romacs-vm/src/world/arena.rs
+--- a/crates/romacs-vm/src/world/arena.rs	2026-12-10 20:09:51
++++ b/crates/romacs-vm/src/world/arena.rs	2026-12-10 19:51:29
+@@ -793,11 +793,41 @@
+ /// sparse, so only pages the arena touched hold blocks. None when there is
+ /// none: a builder without one cannot publish (`write_image`). The path is
+ /// a C string, so the open allocates nothing.
++/// Off Linux (macOS), with no O_TMPFILE or /dev/shm: a file made in the
++/// world store the builder publishes to (ROMACS_WORLD_BUILD; its pinned
++/// TMPDIR is read only) and unlinked at once, so no other process sees it.
++/// APFS keeps it sparse, and `release` punches its holes (F_PUNCHHOLE).
++/// The path is built on the stack: nothing here allocates.
+ #[cfg(not(target_os = "linux"))]
+-fn backing_file(_reserve: usize) -> Option<OwnedFd> {
+-    // No O_TMPFILE or /dev/shm on macOS: a builder there has no backing
+-    // file, and so cannot publish an image.
+-    None
++fn backing_file(reserve: usize) -> Option<OwnedFd> {
++    use std::os::fd::FromRawFd;
++    const NAME: &[u8] = b"/romacs-arena-XXXXXX\0";
++    let mut path = [0u8; 1024];
++    // HOST(libc::getenv, pure): the builder's store, read at its first allocation
++    // UNSAFE(std's env reads allocate, inside the allocator's first allocation: getenv is a C call)
++    // SAFETY: the name is a C string literal; a non-null result is a C
++    // string no thread changes this early.
++    let dir = unsafe { libc::getenv(c"ROMACS_WORLD_BUILD".as_ptr()) };
++    let dir: &[u8] = if dir.is_null() { b"/tmp" } else { unsafe { std::ffi::CStr::from_ptr(dir) }.to_bytes() };
++    let dir = dir.strip_suffix(b"/").unwrap_or(dir);
++    let dir: &[u8] = if dir.is_empty() || dir.len() + NAME.len() > path.len() { b"/tmp" } else { dir };
++    path[..dir.len()].copy_from_slice(dir);
++    path[dir.len()..dir.len() + NAME.len()].copy_from_slice(NAME);
++    // HOST(libc::mkstemp, pure): in-process memory: a builder backs its arena with an unlinked file at its
++    // first allocation, before host.rs can run, which no other process sees; no Lisp value depends on it
++    // UNSAFE(mkstemp and unlink are C calls on a path buffer)
++    // SAFETY: PATH is NUL-terminated and writable, as mkstemp needs.
++    let raw = unsafe { libc::mkstemp(path.as_mut_ptr().cast()) };
++    if raw < 0 {
++        return None;
++    }
++    // SAFETY: RAW is the descriptor mkstemp just opened, owned here alone.
++    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
++    // SAFETY: PATH names the file mkstemp made, NUL-terminated.
++    unsafe { libc::unlink(path.as_ptr().cast()) };
++    rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC).ok()?;
++    rustix::fs::ftruncate(&fd, reserve as u64).ok()?;
++    Some(fd)
+ }
+ 
+ #[cfg(target_os = "linux")]
+@@ -825,9 +855,16 @@
+             // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
+             let _ = rustix::fs::fallocate(backing, punch, offset, len as u64);
+         }
+-        // Never reached off Linux: no backing file is made there.
++        // APFS punches whole blocks: the arena's pages are 4 KiB-aligned.
+         #[cfg(not(target_os = "linux"))]
+-        let _ = (backing, offset);
++        {
++            use std::os::fd::AsRawFd;
++            let mut hole = libc::fpunchhole_t { fp_flags: 0, reserved: 0, fp_offset: offset as libc::off_t, fp_length: len as libc::off_t };
++            // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
++            // UNSAFE(fcntl is a C call)
++            // SAFETY: HOLE is a valid fpunchhole_t for the call.
++            unsafe { libc::fcntl(backing.as_raw_fd(), libc::F_PUNCHHOLE, &raw mut hole) };
++        }
+     } else {
+         // UNSAFE(madvise on memory this module maps has no safe wrapper: rustix's is unsafe)
+         // SAFETY: the LEN bytes from AT are free pages of the arena
+@@ -966,7 +1003,11 @@
+             return Some(refuse(5, refused.errno, refused.over_reservation));
+         }
+     }
+-    // The kernel reads the file ahead while the process starts.
++    // The kernel reads the file ahead while the process starts. Not on
++    // macOS, whose madvise reads the whole image in before it returns
++    // (~18 ms of 160 MiB, measured), where a session faults in the pages
++    // it touches, a few MiB.
++    #[cfg(target_os = "linux")]
+     mapped.will_need();
+     mapped.keep();
+     IMAGE_ARENA.publish(base, reserve);
+diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/world/store.rs
+--- a/crates/romacs-vm/src/world/store.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/world/store.rs	2026-12-10 19:58:07
+@@ -302,6 +302,7 @@
+ /// allocation, each by its name and `library_content`, in no order, since
+ /// where each loaded is random. An error when one cannot be identified, or
+ /// more were loaded than the inventory holds.
++#[cfg(target_os = "linux")]
+ fn libraries_digest_of() -> Result<[u8; 32], String> {
+     #[cfg(test)]
+     LIBRARIES_DIGESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+@@ -314,6 +315,42 @@
+     Ok(sha256(entries.join("\n").as_bytes()))
+ }
+ 
++/// Off Linux (macOS): the libraries are dyld's, with no ELF build ids or
++/// program headers to read (`arena::loaded`), and nearly all of them come
++/// from the system's shared cache, which only an OS update changes. They
++/// are identified by the OS build and each loaded image's path, in no order.
++#[cfg(not(target_os = "linux"))]
++#[allow(deprecated)] // libc's dyld calls: the mach2 crate is no dependency
++fn libraries_digest_of() -> Result<[u8; 32], String> {
++    #[cfg(test)]
++    LIBRARIES_DIGESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    let mut build = [0u8; 64];
++    let mut len = build.len();
++    // UNSAFE(sysctl is a C call)
++    // SAFETY: BUILD is LEN bytes, which sysctl writes at most.
++    if unsafe { libc::sysctlbyname(c"kern.osversion".as_ptr(), build.as_mut_ptr().cast(), &raw mut len, std::ptr::null_mut(), 0) } != 0 {
++        return Err("the OS build (kern.osversion) cannot be read".into());
++    }
++    let build = std::ffi::CStr::from_bytes_until_nul(&build[..len]).map_or_else(|_| String::from_utf8_lossy(&build[..len]).into_owned(), |c| c.to_string_lossy().into_owned());
++    // UNSAFE(dyld's image list is reached only through its C calls)
++    // SAFETY: each index below the count names a loaded image, whose name
++    // is a NUL-terminated string dyld keeps while it is loaded.
++    let mut entries: Vec<String> = (1..unsafe { libc::_dyld_image_count() })
++        .filter_map(|i| { let name = unsafe { libc::_dyld_get_image_name(i) }; (!name.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy().into_owned()) })
++        .collect();
++    entries.sort();
++    entries.dedup();
++    Ok(sha256(format!("os {build}\n{}", entries.join("\n")).as_bytes()))
++}
++
++/// This process's executable, to digest: Linux's link to it, which names
++/// the file even when it was replaced since, else its path as the loader
++/// found it (`_NSGetExecutablePath` on macOS).
++fn own_executable() -> PathBuf {
++    if cfg!(target_os = "linux") { return PathBuf::from("/proc/self/exe"); }
++    host::current_exe().unwrap_or_default()
++}
++
+ /// The digest of the Lisp a world's build read, from its MANIFEST: what
+ /// compiled Lisp made against that world depends on, with the embedder's
+ /// build and `libraries_identity`: each file-read record's path,
+@@ -509,7 +546,7 @@
+ /// executable's digest through STORE's cache (REMEMBER as `file_digest`).
+ fn world_key(store: &Path, recipe: &[String], remember: bool) -> std::io::Result<[u8; 32]> {
+     // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+-    let executable = file_digest(store, &host::open_world_file("/proc/self/exe")?, remember)?;
++    let executable = file_digest(store, &host::open_world_file(own_executable())?, remember)?;
+     let libraries = libraries_digest()
+         .map_err(|e| std::io::Error::other(format!("the libraries this process loaded cannot all be identified: {e}")))?;
+     let mut text = format!("executable {}\nlibraries {}\n", hex(&executable), hex(&libraries));
+@@ -640,22 +677,46 @@
+         // A build asks many facts more than once: each record, its site
+         // aside, is asked again once.
+         let mut asked = std::collections::HashSet::new();
++        let mut unique = Vec::new();
+         for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
+             let mut expected = record.clone();
+             if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
+-            if !asked.insert(expected.to_string())
+-                || host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) {
+-                continue;
++            if asked.insert(expected.to_string()) {
++                unique.push((record, expected));
+             }
++        }
++        // Each is a stat, a read or a replay, independent of the others and
++        // of the order (a replay's recorder is its thread's): asked on up
++        // to CHECKERS threads, a launch waits for one slice of thousands of
++        // system calls, not all of them. The first stale record in the
++        // manifest's order is the one said.
++        const CHECKERS: usize = 8;
++        let slice = unique.len().div_ceil(CHECKERS).max(1);
++        let check = |(record, expected): &(&Json, Json)| -> Result<(), Json> {
++            if host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) {
++                return Ok(());
++            }
+             let now = match environment {
+-                Some(environment) if record["kind"] == "env" => Some(Self::env_record(&expected, environment)),
++                Some(environment) if record["kind"] == "env" => Some(Self::env_record(expected, environment)),
+                 // A fact asked again validates the store, derived: `cache` (`KEPT`).
+                 _ => host::replay(record),
+             };
+             match now {
+-                Some(now) if host::same_fact(&expected, &now) => {}
+-                now => return Err(json!({"stale": expected, "now": now})),
++                Some(now) if host::same_fact(expected, &now) => Ok(()),
++                now => Err(json!({"stale": expected, "now": now})),
+             }
++        };
++        let stale = std::thread::scope(|scope| {
++            let mut slices = unique.chunks(slice);
++            let first = slices.next().unwrap_or_default();
++            // HOST(thread): the world store's launcher side, which runs before any segment
++            let others: Vec<_> = slices.map(|records| scope.spawn(move || records.iter().try_for_each(check))).collect();
++            let mut outcomes = vec![first.iter().try_for_each(check)];
++            outcomes.extend(others.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(json!("a manifest check panicked")))));
++            outcomes.into_iter().find_map(Result::err)
++        });
++        if let Some(stale) = stale {
++            return Err(stale);
+         }
+         captured(&manifest)?;
+         Ok(manifest)
+@@ -1493,7 +1554,7 @@
+         }
+         // The digest cache: the executable's entry, and each kept image's.
+         let mut referenced: std::collections::HashSet<String> = Default::default();
+-        referenced.extend(host::metadata("/proc/self/exe").ok().map(|m| identity_name(&m)));
++        referenced.extend(host::metadata(own_executable()).ok().map(|m| identity_name(&m)));
+         for key in files.keys().filter(|k| !deleted.contains(k)) {
+             referenced.extend(host::metadata(self.store.join(format!("{key}.rwi"))).ok().map(|m| identity_name(&m)));
+         }

@@ -29,15 +29,21 @@ pub unsafe fn write_image(file: &std::fs::File, mut fields: ImageFields) -> std:
     let Some(backing) = BACKING.get().filter(|_| IMAGE_ARENA.get().is_none()) else {
         return Err(std::io::Error::other("only a builder's file-backed arena can be written as an image"));
     };
+    drop(BUFFER.lock());
     let mut locked = Locked::take();
     let Some(mut heap) = locked.heap(&FIRST_ARENA) else {
         return Err(std::io::Error::other("the arena is not this process's heap"));
     };
     scrub(&mut heap);
-    fields.len = heap.top - heap.base;
+    // The image is mapped back in the system's pages, 16 KiB on Apple
+    // silicon: its length is a whole number of them, zero past the top.
+    let used = heap.top - heap.base;
+    fields.len = used.next_multiple_of(rustix::param::page_size().max(PAGE));
     let saved = heap.image;
     heap.image = fields;
-    let result = copy_extents(backing.as_fd(), file.as_fd(), fields.len);
+    let result = copy_extents(backing.as_fd(), file.as_fd(), used)
+        // HOST(rustix::file, thread, escape): sizes the image file the builder opened through host
+        .and_then(|()| Ok(rustix::fs::ftruncate(file.as_fd(), fields.len as u64)?));
     heap.image = saved;
     drop(locked);
     result.map(|()| fields.len)
@@ -92,11 +98,15 @@ pub(super) fn copy_extents(from: BorrowedFd<'_>, to: BorrowedFd<'_>, len: usize)
     Ok(rustix::fs::ftruncate(to, len)?)
 }
 
+/// `copy_range`'s buffer. Where std's mutex is a pthread one made at its
+/// first lock (macOS), that lock allocates: `write_image` locks it once
+/// before it takes the allocator's lock.
+static BUFFER: std::sync::Mutex<[u8; 1 << 20]> = std::sync::Mutex::new([0; 1 << 20]);
+
 /// Bytes START..END of FROM to the same offsets of TO: by the kernel, or
 /// through a buffer of this module's where it cannot copy between them.
 /// The caller holds the allocator's lock, so nothing here may allocate.
 fn copy_range(from: BorrowedFd<'_>, to: BorrowedFd<'_>, start: u64, end: u64) -> std::io::Result<()> {
-    static BUFFER: std::sync::Mutex<[u8; 1 << 20]> = std::sync::Mutex::new([0; 1 << 20]);
     let ended = || std::io::Error::other("the backing file ended early");
     let mut at = start;
     while at < end {

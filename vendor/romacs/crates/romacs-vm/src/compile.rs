@@ -497,6 +497,9 @@ impl Vm {
         if let Some(body) = self.native_save_match_data(f) {
             return self.save_match_data(b, body);
         }
+        if let Some(call) = self.eager_eval_after_load(f) {
+            return self.expr(b, &call);
+        }
         if self.head_slot(head).is_none_or(|slot| self.function_void(slot)) {
             return self.reach_thunk(b, f);
         }
@@ -743,6 +746,33 @@ impl Vm {
         out
     }
 
+    /// GNU's eager expansion of a file it loads (macroexp.el
+    /// `internal-macroexpand-for-load', `macroexp--expand-all') applies
+    /// compiler macros, and `eval-after-load''s (subr.el) quotes a quoted
+    /// FORM with a lambda "so the compiler can look inside": FORM's macros
+    /// expand as the file loads, in the context the load binds (Doom's
+    /// `modulep!' reads its module's), not when the library named loads.
+    /// The VM's eager compilation applies no compiler macro; this is that
+    /// one's rewrite, while the symbol keeps a compiler macro.
+    fn eager_eval_after_load(&self, f: &Form) -> Option<Form> {
+        if self.mutator.lazy_regime || !self.source_load_active() {
+            return None;
+        }
+        let Form::List(items) = f else { return None };
+        let [Form::Sym(head), file, Form::List(quoted)] = items.as_slice() else { return None };
+        let [Form::Sym(quote), body] = quoted.as_slice() else { return None };
+        if head != "eval-after-load" || quote != "quote" {
+            return None;
+        }
+        let symbol = Value::reference(*self.names.get(head)? + 1, 7);
+        let key = Value::reference(*self.names.get("compiler-macro")? + 1, 7);
+        if self.symbol_property(symbol, key).ok()? == Value::NIL {
+            return None;
+        }
+        let lambda = Form::List(vec![Form::Sym("lambda".into()), Form::Sym("nil".into()), body.clone()]);
+        Some(Form::List(vec![Form::Sym(head.clone()), file.clone(), Form::List(vec![Form::Sym("function".into()), lambda])]))
+    }
+
     /// The slot of a call's head: by name, or for a symbol no name reaches
     /// (uninterned, or of another obarray) by its identity.
     pub(crate) fn head_slot(&self, head: &Form) -> Option<usize> {
@@ -756,6 +786,9 @@ impl Vm {
     pub(crate) fn expr_now(&mut self, b: &mut Builder, f: &Form) -> Result<usize> {
         if let Some(body) = self.native_save_match_data(f) {
             return self.save_match_data(b, body);
+        }
+        if let Some(call) = self.eager_eval_after_load(f) {
+            return self.expr(b, &call);
         }
         // REENTRY(expand_macro, held): an open compiler builder holds collection
         if let Some(expanded) = self.expand_macro(f)? {

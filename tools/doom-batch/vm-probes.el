@@ -61,3 +61,22 @@
          (list (and (assoc "ssh" tramp-methods) t)
                (with-parsed-tramp-file-name "/ssh:alice@example.invalid:/etc/hosts" vec
                  (list vec-method vec-user vec-host vec-localname)))))
+;; A file's load expands its forms' macros eagerly, through the compiler
+;; macro that lets `eval-after-load' look inside a quoted FORM (Doom's
+;; `modulep!' in a `use-package!' :config reads the module loading it).
+(defvar probe-load-context 'call-time)
+(defmacro probe-load-context () `',probe-load-context)
+(probe eager-expansion-in-eval-after-load
+  (require 'use-package)
+  (let ((file (make-temp-file "probe-eager" nil ".el"
+                              (concat ";;; -*- lexical-binding: t -*-\n"
+                                      "(eval-after-load 'probe-eager-1 '(setq probe-eager-1 (probe-load-context)))\n"
+                                      "(progn (eval-after-load 'probe-eager-2 '(setq probe-eager-2 (probe-load-context))))\n"
+                                      "(setq use-package-expand-minimally t)\n"
+                                      "(use-package probe-eager-3 :defer t :config (setq probe-eager-3 (probe-load-context)))\n"))))
+    (defvar probe-eager-1 nil) (defvar probe-eager-2 nil) (defvar probe-eager-3 nil)
+    (let ((probe-load-context 'load-time)) (load file nil t))
+    (delete-file file)
+    ;; Outside a load, `provide' runs the forms at once.
+    (let ((load-file-name nil)) (dolist (f '(probe-eager-1 probe-eager-2 probe-eager-3)) (provide f)))
+    (list probe-eager-1 probe-eager-2 probe-eager-3)))

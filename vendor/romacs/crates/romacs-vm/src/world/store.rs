@@ -302,6 +302,7 @@ static LIBRARIES_DIGESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::At
 /// allocation, each by its name and `library_content`, in no order, since
 /// where each loaded is random. An error when one cannot be identified, or
 /// more were loaded than the inventory holds.
+#[cfg(target_os = "linux")]
 fn libraries_digest_of() -> Result<[u8; 32], String> {
     #[cfg(test)]
     LIBRARIES_DIGESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -312,6 +313,42 @@ fn libraries_digest_of() -> Result<[u8; 32], String> {
     entries.sort();
     entries.dedup();
     Ok(sha256(entries.join("\n").as_bytes()))
+}
+
+/// Off Linux (macOS): the libraries are dyld's, with no ELF build ids or
+/// program headers to read (`arena::loaded`), and nearly all of them come
+/// from the system's shared cache, which only an OS update changes. They
+/// are identified by the OS build and each loaded image's path, in no order.
+#[cfg(not(target_os = "linux"))]
+#[allow(deprecated)] // libc's dyld calls: the mach2 crate is no dependency
+fn libraries_digest_of() -> Result<[u8; 32], String> {
+    #[cfg(test)]
+    LIBRARIES_DIGESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut build = [0u8; 64];
+    let mut len = build.len();
+    // UNSAFE(sysctl is a C call)
+    // SAFETY: BUILD is LEN bytes, which sysctl writes at most.
+    if unsafe { libc::sysctlbyname(c"kern.osversion".as_ptr(), build.as_mut_ptr().cast(), &raw mut len, std::ptr::null_mut(), 0) } != 0 {
+        return Err("the OS build (kern.osversion) cannot be read".into());
+    }
+    let build = std::ffi::CStr::from_bytes_until_nul(&build[..len]).map_or_else(|_| String::from_utf8_lossy(&build[..len]).into_owned(), |c| c.to_string_lossy().into_owned());
+    // UNSAFE(dyld's image list is reached only through its C calls)
+    // SAFETY: each index below the count names a loaded image, whose name
+    // is a NUL-terminated string dyld keeps while it is loaded.
+    let mut entries: Vec<String> = (1..unsafe { libc::_dyld_image_count() })
+        .filter_map(|i| { let name = unsafe { libc::_dyld_get_image_name(i) }; (!name.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy().into_owned()) })
+        .collect();
+    entries.sort();
+    entries.dedup();
+    Ok(sha256(format!("os {build}\n{}", entries.join("\n")).as_bytes()))
+}
+
+/// This process's executable, to digest: Linux's link to it, which names
+/// the file even when it was replaced since, else its path as the loader
+/// found it (`_NSGetExecutablePath` on macOS).
+fn own_executable() -> PathBuf {
+    if cfg!(target_os = "linux") { return PathBuf::from("/proc/self/exe"); }
+    host::current_exe().unwrap_or_default()
 }
 
 /// The digest of the Lisp a world's build read, from its MANIFEST: what
@@ -509,7 +546,7 @@ fn identity_entry(name: &str) -> bool {
 /// executable's digest through STORE's cache (REMEMBER as `file_digest`).
 fn world_key(store: &Path, recipe: &[String], remember: bool) -> std::io::Result<[u8; 32]> {
     // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-    let executable = file_digest(store, &host::open_world_file("/proc/self/exe")?, remember)?;
+    let executable = file_digest(store, &host::open_world_file(own_executable())?, remember)?;
     let libraries = libraries_digest()
         .map_err(|e| std::io::Error::other(format!("the libraries this process loaded cannot all be identified: {e}")))?;
     let mut text = format!("executable {}\nlibraries {}\n", hex(&executable), hex(&libraries));
@@ -640,22 +677,46 @@ impl World {
         // A build asks many facts more than once: each record, its site
         // aside, is asked again once.
         let mut asked = std::collections::HashSet::new();
+        let mut unique = Vec::new();
         for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
             let mut expected = record.clone();
             if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
-            if !asked.insert(expected.to_string())
-                || host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) {
-                continue;
+            if asked.insert(expected.to_string()) {
+                unique.push((record, expected));
+            }
+        }
+        // Each is a stat, a read or a replay, independent of the others and
+        // of the order (a replay's recorder is its thread's): asked on up
+        // to CHECKERS threads, a launch waits for one slice of thousands of
+        // system calls, not all of them. The first stale record in the
+        // manifest's order is the one said.
+        const CHECKERS: usize = 8;
+        let slice = unique.len().div_ceil(CHECKERS).max(1);
+        let check = |(record, expected): &(&Json, Json)| -> Result<(), Json> {
+            if host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) {
+                return Ok(());
             }
             let now = match environment {
-                Some(environment) if record["kind"] == "env" => Some(Self::env_record(&expected, environment)),
+                Some(environment) if record["kind"] == "env" => Some(Self::env_record(expected, environment)),
                 // A fact asked again validates the store, derived: `cache` (`KEPT`).
                 _ => host::replay(record),
             };
             match now {
-                Some(now) if host::same_fact(&expected, &now) => {}
-                now => return Err(json!({"stale": expected, "now": now})),
+                Some(now) if host::same_fact(expected, &now) => Ok(()),
+                now => Err(json!({"stale": expected, "now": now})),
             }
+        };
+        let stale = std::thread::scope(|scope| {
+            let mut slices = unique.chunks(slice);
+            let first = slices.next().unwrap_or_default();
+            // HOST(thread): the world store's launcher side, which runs before any segment
+            let others: Vec<_> = slices.map(|records| scope.spawn(move || records.iter().try_for_each(check))).collect();
+            let mut outcomes = vec![first.iter().try_for_each(check)];
+            outcomes.extend(others.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(json!("a manifest check panicked")))));
+            outcomes.into_iter().find_map(Result::err)
+        });
+        if let Some(stale) = stale {
+            return Err(stale);
         }
         captured(&manifest)?;
         Ok(manifest)
@@ -1493,7 +1554,7 @@ impl World {
         }
         // The digest cache: the executable's entry, and each kept image's.
         let mut referenced: std::collections::HashSet<String> = Default::default();
-        referenced.extend(host::metadata("/proc/self/exe").ok().map(|m| identity_name(&m)));
+        referenced.extend(host::metadata(own_executable()).ok().map(|m| identity_name(&m)));
         for key in files.keys().filter(|k| !deleted.contains(k)) {
             referenced.extend(host::metadata(self.store.join(format!("{key}.rwi"))).ok().map(|m| identity_name(&m)));
         }

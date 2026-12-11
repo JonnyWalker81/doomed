@@ -37,7 +37,12 @@ static RESERVED: AtomicU64 = AtomicU64::new(0);
 /// it is: under one that holds less than the arenas themselves nothing is
 /// tried, and the chunks stop where the limit is reached.
 pub(super) fn reserve_window() {
-    if super::reserve() != Some(RESERVE) {
+    // macOS's kernel takes ~1 ms to map, and as long again to tear down at
+    // exit, each TiB reserved: the window's 40 would add ~90 ms of system
+    // time to every process (measured). Its mmap places nothing this high
+    // unasked (libraries, heaps and stacks lie below a few TiB), so nothing
+    // is reserved there, and every range is mapped only where nothing is.
+    if cfg!(not(target_os = "linux")) || super::reserve() != Some(RESERVE) {
         return;
     }
     let mut bits = 0u64;

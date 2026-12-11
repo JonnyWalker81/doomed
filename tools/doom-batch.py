@@ -17,7 +17,7 @@ Paths (environment, defaults beside this checkout):
   NEOMACS        the neomacs binary             (<repo>/target/release/neomacs)
   ROMACS_RUNTIME_ROOT  its Lisp tree            (<repo>/vendor/romacs)
 """
-import argparse, collections, os, re, subprocess, sys, time
+import argparse, collections, importlib.util, os, re, subprocess, sys, time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -28,12 +28,22 @@ SANDBOX_HOME = Path(os.environ.get("DOOM_HOME", REPO.parent / "doom-home"))
 DOOMDIR = Path(os.environ.get("DOOMDIR", Path.home() / ".doom.d"))
 RUNS = Path(os.environ.get("DOOM_RUNS", REPO.parent / "doom-runs"))
 # Doom keys its profile init file (init.MAJOR.MINOR.el) and straight build dir on the
-# running Emacs's version; the profile on disk was synced by GNU 31.1.  neomacs is
-# 32.0, the GNU oracle on PATH is 31.2.
-SYNCED_VERSION = "31.1"
-ALIAS_VERSIONS = ("32.0", "31.2")
+# running Emacs's version.  The private install's profile and build-31.2 were synced
+# by GNU 31.2, the oracle on PATH (its build-31.1, three months older than the
+# config, lacks packages the config loads, such as diff-review).  neomacs is 32.0:
+# its profile is tools/doom-neomacs-profile.py's, as on a user's install.
+SYNCED_VERSION = "31.2"
 NEOMACS_VERSION = "32.0"
-FOREIGN_LISP_DIR = re.compile(r"""\(add-to-list 'load-path "[^"]*/share/emacs/(?:[0-9.]+/)?(?:lisp|site-lisp)(?:/[^"]*)?"\) ?""")
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), REPO / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PROFILE = _load("doom-neomacs-profile")
 REAL_EMACSDIR = str(Path.home() / ".config/emacs") + "/"
 
 
@@ -52,7 +62,7 @@ def setup():
             link.symlink_to(target)
     profile = EMACSDIR / ".local/etc/@"
     for init in sorted(profile.glob("init.*.el")):
-        if init.name.endswith(".orig.el") or init.is_symlink() or init.name in [f"init.{v}.el" for v in ALIAS_VERSIONS]:
+        if init.name.endswith(".orig.el") or init.is_symlink() or init.name == f"init.{NEOMACS_VERSION}.el":
             continue
         orig = init.with_suffix(".orig.el")
         if not orig.exists():
@@ -61,23 +71,8 @@ def setup():
         text = orig.read_text(encoding="utf-8")
         text = text.replace(REAL_EMACSDIR, str(EMACSDIR) + "/").replace("~/.config/emacs/", str(EMACSDIR) + "/")
         orig.with_name(orig.name.replace(".orig.el", ".el")).write_text(text, encoding="utf-8")
-    # neomacs reads the GNU 31.1 profile: it loads every package from source (the VM
-    # never reads GNU .elc), so the 31.1 build tree serves it unchanged.
-    synced = (profile / f"init.{SYNCED_VERSION}.el").read_text(encoding="utf-8")
-    for version in ALIAS_VERSIONS:
-        init = profile / f"init.{version}.el"
-        if version == NEOMACS_VERSION:
-            # Doom bakes the syncing Emacs's own Lisp directories into the profile's
-            # load-path, ahead of everything (`doom--startup-vars').  A profile synced
-            # by neomacs would name romacs's tree there, which is on load-path already.
-            if init.is_symlink():
-                init.unlink()
-            init.write_text(FOREIGN_LISP_DIR.sub("", synced), encoding="utf-8")
-        elif not init.exists():
-            init.symlink_to(f"init.{SYNCED_VERSION}.el")
-    build = EMACSDIR / ".local/straight/build-32.0.50"
-    if not build.exists():
-        build.symlink_to(f"build-{SYNCED_VERSION}")
+    # neomacs reads the GNU 31.2 profile, as a user's install does.
+    PROFILE.derive(EMACSDIR, SYNCED_VERSION)
 
 
 def results_file(emacs):

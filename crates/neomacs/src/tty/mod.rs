@@ -21,7 +21,7 @@ mod layout_tests;
 
 use host::{Layout, Stats, Terminal};
 use render::{Caps, Depth};
-use romacs_vm::{TextTerminal, Vm};
+use romacs_vm::TextTerminal;
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -34,7 +34,7 @@ const ECHO: &str = include_str!("echo.el");
 /// them (`-q', `-Q', `--init-directory', `--debug-init'), then
 /// `command-line-1' (files to visit, `-l', `-f', `--eval', `+LINE').
 /// `-nw' is the C's in GNU: every neomacs session is a terminal's.
-pub fn run(args: Vec<String>) -> ExitCode {
+pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
     let start = Instant::now();
     let args: Vec<String> = args.into_iter().filter(|a| !matches!(a.as_str(), "-nw" | "--no-window-system")).collect();
     let wake = match term::enter() {
@@ -49,7 +49,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     let session = std::thread::Builder::new()
         .name("neomacs-evaluator".into())
         .stack_size(super::EVALUATOR_STACK_SIZE)
-        .spawn(move || session(&args, wake, caps, size, start));
+        .spawn(move || session(&args, store, wake, caps, size, start));
     let result = match session {
         Ok(thread) => thread.join().unwrap_or_else(|_| Err("the evaluator panicked".into())),
         Err(error) => Err(format!("spawn evaluator: {error}")),
@@ -84,10 +84,15 @@ fn capabilities() -> Caps {
     Caps { depth, styled_underline }
 }
 
-fn session(args: &[String], wake: std::os::fd::RawFd, caps: Caps, (cols, rows): (u16, u16), start: Instant) -> Result<(), String> {
+fn session(args: &[String], store: Option<std::path::PathBuf>, wake: std::os::fd::RawFd, caps: Caps, (cols, rows): (u16, u16),
+           start: Instant) -> Result<(), String> {
     // The echo area is where messages show now, not stderr.
     romacs_vm::host::set_messages_to_stderr(false);
-    let mut vm = Vm::new();
+    // The batch chain's VM, from its world when one holds (world.rs), with
+    // no host attached: a world holds none. The terminal's size and hosts
+    // come after, the same whichever way it booted.
+    let mut vm = super::world::boot(store)?;
+    super::environment_load_path(&mut vm)?;
     vm.set_frame_geometry(u32::from(cols), u32::from(rows), 1, 1)?;
     let (line, column) = vm.canonical_cell();
     let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::cells(line, column)));
@@ -101,7 +106,6 @@ fn session(args: &[String], wake: std::os::fd::RawFd, caps: Caps, (cols, rows): 
         report_stats(&report.borrow(), start);
         std::process::exit(code)
     })));
-    super::boot(&mut vm)?;
     let planes = match caps.depth { Depth::Direct => 24, Depth::Palette256 => 8, Depth::Ansi16 => 4 };
     let session = SESSION.replace("%COLS%", &cols.to_string()).replace("%ROWS%", &rows.to_string())
         .replace("%CELLS%", &caps.depth.cells().to_string()).replace("%PLANES%", &planes.to_string());

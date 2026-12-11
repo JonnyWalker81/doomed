@@ -24,6 +24,7 @@ import time
 import unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WORLD_VARIABLES = ("ROMACS_WORLD", "NEOMACS_WORLD_STORE", "NEOMACS_WORLD_TRACE", "ROMACS_RUNTIME_ROOT")
 SCRATCH = os.environ.get("TTY_CHECK_DIR", "/private/tmp/claude-501/s/633463594803/scratchpad/tty-check")
 
 
@@ -183,6 +184,9 @@ class Session:
             "TMPDIR": os.path.join(SCRATCH, "tmp"),
             "NEOMACS_TTY_STATS": "1",
         }
+        # The caller's choice of world image (crates/neomacs/src/world.rs)
+        # and runtime tree; without them the default store is under HOME.
+        environment.update({k: v for k, v in os.environ.items() if k in WORLD_VARIABLES})
         environment.update(env or {})
         os.makedirs(environment["HOME"], exist_ok=True)
         os.makedirs(environment["TMPDIR"], exist_ok=True)

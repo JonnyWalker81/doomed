@@ -188,7 +188,9 @@ impl Vm {
         let Some((head, args)) = self.cons_pair_if(value) else {
             return self.expr_atom(b, value);
         };
-        if self.node_is(Node::V(head), "save-match-data") {
+        // `eval-after-load' takes its compiler macro's rewrite in the tree
+        // compiler (`Vm::eager_eval_after_load').
+        if self.node_is(Node::V(head), "save-match-data") || self.node_is(Node::V(head), "eval-after-load") {
             return self.expr_converted(b, Node::V(value));
         }
         if let Some(head_slot) = head.index_if(7).and_then(|slot| slot.checked_sub(1)) {

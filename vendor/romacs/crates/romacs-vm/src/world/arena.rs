@@ -793,11 +793,41 @@ fn start(locked: &mut Locked) -> u8 {
 /// sparse, so only pages the arena touched hold blocks. None when there is
 /// none: a builder without one cannot publish (`write_image`). The path is
 /// a C string, so the open allocates nothing.
+/// Off Linux (macOS), with no O_TMPFILE or /dev/shm: a file made in the
+/// world store the builder publishes to (ROMACS_WORLD_BUILD; its pinned
+/// TMPDIR is read only) and unlinked at once, so no other process sees it.
+/// APFS keeps it sparse, and `release` punches its holes (F_PUNCHHOLE).
+/// The path is built on the stack: nothing here allocates.
 #[cfg(not(target_os = "linux"))]
-fn backing_file(_reserve: usize) -> Option<OwnedFd> {
-    // No O_TMPFILE or /dev/shm on macOS: a builder there has no backing
-    // file, and so cannot publish an image.
-    None
+fn backing_file(reserve: usize) -> Option<OwnedFd> {
+    use std::os::fd::FromRawFd;
+    const NAME: &[u8] = b"/romacs-arena-XXXXXX\0";
+    let mut path = [0u8; 1024];
+    // HOST(libc::getenv, pure): the builder's store, read at its first allocation
+    // UNSAFE(std's env reads allocate, inside the allocator's first allocation: getenv is a C call)
+    // SAFETY: the name is a C string literal; a non-null result is a C
+    // string no thread changes this early.
+    let dir = unsafe { libc::getenv(c"ROMACS_WORLD_BUILD".as_ptr()) };
+    let dir: &[u8] = if dir.is_null() { b"/tmp" } else { unsafe { std::ffi::CStr::from_ptr(dir) }.to_bytes() };
+    let dir = dir.strip_suffix(b"/").unwrap_or(dir);
+    let dir: &[u8] = if dir.is_empty() || dir.len() + NAME.len() > path.len() { b"/tmp" } else { dir };
+    path[..dir.len()].copy_from_slice(dir);
+    path[dir.len()..dir.len() + NAME.len()].copy_from_slice(NAME);
+    // HOST(libc::mkstemp, pure): in-process memory: a builder backs its arena with an unlinked file at its
+    // first allocation, before host.rs can run, which no other process sees; no Lisp value depends on it
+    // UNSAFE(mkstemp and unlink are C calls on a path buffer)
+    // SAFETY: PATH is NUL-terminated and writable, as mkstemp needs.
+    let raw = unsafe { libc::mkstemp(path.as_mut_ptr().cast()) };
+    if raw < 0 {
+        return None;
+    }
+    // SAFETY: RAW is the descriptor mkstemp just opened, owned here alone.
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    // SAFETY: PATH names the file mkstemp made, NUL-terminated.
+    unsafe { libc::unlink(path.as_ptr().cast()) };
+    rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC).ok()?;
+    rustix::fs::ftruncate(&fd, reserve as u64).ok()?;
+    Some(fd)
 }
 
 #[cfg(target_os = "linux")]
@@ -825,9 +855,16 @@ fn release(words: Words, at: usize, len: usize) {
             // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
             let _ = rustix::fs::fallocate(backing, punch, offset, len as u64);
         }
-        // Never reached off Linux: no backing file is made there.
+        // APFS punches whole blocks: the arena's pages are 4 KiB-aligned.
         #[cfg(not(target_os = "linux"))]
-        let _ = (backing, offset);
+        {
+            use std::os::fd::AsRawFd;
+            let mut hole = libc::fpunchhole_t { fp_flags: 0, reserved: 0, fp_offset: offset as libc::off_t, fp_length: len as libc::off_t };
+            // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
+            // UNSAFE(fcntl is a C call)
+            // SAFETY: HOLE is a valid fpunchhole_t for the call.
+            unsafe { libc::fcntl(backing.as_raw_fd(), libc::F_PUNCHHOLE, &raw mut hole) };
+        }
     } else {
         // UNSAFE(madvise on memory this module maps has no safe wrapper: rustix's is unsafe)
         // SAFETY: the LEN bytes from AT are free pages of the arena
@@ -966,7 +1003,11 @@ fn map_image_fd(fd: BorrowedFd<'_>) -> Option<Restore> {
             return Some(refuse(5, refused.errno, refused.over_reservation));
         }
     }
-    // The kernel reads the file ahead while the process starts.
+    // The kernel reads the file ahead while the process starts. Not on
+    // macOS, whose madvise reads the whole image in before it returns
+    // (~18 ms of 160 MiB, measured), where a session faults in the pages
+    // it touches, a few MiB.
+    #[cfg(target_os = "linux")]
     mapped.will_need();
     mapped.keep();
     IMAGE_ARENA.publish(base, reserve);

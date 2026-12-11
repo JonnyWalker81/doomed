@@ -21,14 +21,17 @@ fn unsupported(what: &str) -> Fault { Fault::Error(format!("VM2 window-text-pixe
 /// at least WIDTH digits, relative to POINT_LINE (an index) or absolute,
 /// point's absolute when CURRENT_ABSOLUTE, each glyph X wide.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct LineLabels { pub width: i64, pub x: i64, pub relative: bool, pub current_absolute: bool, pub point_line: i64 }
+pub(crate) struct LineLabels { pub width: i64, pub x: i64, pub relative: bool, pub current_absolute: bool, pub point_line: i64,
+    /// The lines an absolute number counts before the accessible text's
+    /// first: those of a narrowing, under `display-line-numbers-widen'.
+    pub before: i64 }
 
 impl LineLabels {
     /// The label of the line at index LINE: its number padded to WIDTH
     /// plus a blank either side, longer when the number is.
     pub(crate) fn label(&self, line: i64) -> String {
-        let mut shown = if self.relative { (line - self.point_line).abs() } else { line + 1 };
-        if self.relative && shown == 0 && self.current_absolute { shown = self.point_line + 1; }
+        let mut shown = if self.relative { (line - self.point_line).abs() } else { self.before + line + 1 };
+        if self.relative && shown == 0 && self.current_absolute { shown = self.before + self.point_line + 1; }
         format!("{shown:>width$} ", width = self.width as usize + 1)
     }
     /// The glyphs and the x the label of line LINE takes.
@@ -736,10 +739,12 @@ impl Leaf<'_> {
         if mode == Value::NIL || self.vm.window_hides_line_numbers(area.window).map_err(Fault::Error)? { return Ok(None); }
         let (relative, visual) = (self.intern("relative"), self.intern("visual"));
         if mode == visual { return Ok(None); }
-        if var(self, "display-line-numbers-offset")?.integer_value().is_some_and(|n| n != 0)
-            || var(self, "display-line-numbers-widen")? != Value::NIL {
+        if var(self, "display-line-numbers-offset")?.integer_value().is_some_and(|n| n != 0) {
             return Ok(None);
         }
+        // xdisp.c maybe_produce_line_number: under `display-line-numbers-widen'
+        // absolute numbers count from the buffer's start, not the narrowing's.
+        let before = if var(self, "display-line-numbers-widen")? != Value::NIL { self.lines_before_accessible()? } else { 0 };
         // The first row's line, past text its start hides (handle_stop).
         let this_line = self.shown_line(area, first)?;
         // The desired matrix's rows (required_matrix_height): the text
@@ -748,14 +753,14 @@ impl Leaf<'_> {
         let line = i64::from(self.vm.window_state.line.max(1));
         let nrows = (area.body_height + area.vscroll + line - 1) / line + 2 + 3;
         let current_absolute = var(self, "display-line-numbers-current-absolute")? != Value::NIL;
-        let max_lnum = if mode == relative && !current_absolute { nrows - 2 } else { this_line + nrows - 1 }.max(1);
+        let max_lnum = if mode == relative && !current_absolute { nrows - 2 } else { before + this_line + nrows - 1 }.max(1);
         let mut width = max_lnum.ilog10() as i64 + 1;
         if let Some(least) = var(self, "display-line-numbers-width")?.integer_value().filter(|&n| n >= 0) {
             let limit = area.columns - area.left_margin - area.right_margin - 5 - 2;
             width = width.max(least.clamp(1, limit.max(1)));
         }
         let glyphs = width + 2;
-        let labels = |x| LineLabels { width, x, relative: mode == relative, current_absolute, point_line: 0 };
+        let labels = |x| LineLabels { width, x, relative: mode == relative, current_absolute, point_line: 0, before };
         let point_line = self.line_index(point)?;
         // The text area less the truncation or continuation glyph and
         // three columns more must hold the number, else there is none.
@@ -802,6 +807,13 @@ impl Leaf<'_> {
     pub(super) fn point_position(&mut self) -> std::result::Result<i64, Fault> {
         let text = self.vm.text(self.vm.buffer_cell()).map_err(|_| unsupported("in a unibyte buffer"))?;
         text.pt().map_err(Fault::Error)
+    }
+    /// The current buffer's lines before its accessible text's first.
+    fn lines_before_accessible(&mut self) -> std::result::Result<i64, Fault> {
+        let Ok(b) = self.vm.shown_text(self.vm.buffer_cell()) else {
+            return Err(unsupported("in a unibyte buffer"));
+        };
+        Ok(b.line_of_byte(b.accessible().start).map_err(Fault::Error)? as i64)
     }
     /// The number of lines before POS's in the accessible text.
     pub(super) fn line_index(&mut self, pos: i64) -> std::result::Result<i64, Fault> {

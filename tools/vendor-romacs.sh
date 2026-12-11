@@ -44,10 +44,11 @@ python3 -I "$tools/trim-romacs-workspace.py" "$dst"
 # neomacs's changes to the crates, made against UPSTREAM_REV, in order: the
 # macOS port, then the terminal frontend's (cell painting, terminal
 # identity), then what Doom needs of the VM and its Lisp
-# (tools/doom-batch.py measures it). A failed apply means upstream moved under it: port the
-# rejects, then regenerate that patch against the tree the ones before it
-# leave.
-for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch; do
+# (tools/doom-batch.py measures it), then world images on macOS (startup
+# from a mapped heap). A failed apply means upstream moved under it: port
+# the rejects, then regenerate that patch against the tree the ones before
+# it leave.
+for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch; do
   [ -s "$tools/$p" ] && patch -s -d "$dst" -p1 --forward < "$tools/$p"
 done
 # GNU libraries romacs dropped that Doom's packages require, copied from

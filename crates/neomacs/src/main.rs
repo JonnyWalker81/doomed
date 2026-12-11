@@ -7,10 +7,12 @@
 //! `command-line-1` over ARGS (`--eval`, `-l`, `-f`, `-L`, ...) and
 //! `(kill-emacs t)`, as romacs's `romacs--batch-top-level` runs them. An
 //! error reaching top level prints to stderr and exits 255, as GNU's does.
-//! Modelled on romacs-vm-gui's batch.rs, without its world images.
+//! Modelled on romacs-vm-gui's batch.rs. The VM up to the chain's end
+//! comes from a world image when one holds (world.rs).
 
 mod load_path;
 mod tty;
+mod world;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,18 +29,26 @@ const EVALUATOR_STACK_SIZE: usize = 64 * 1024 * 1024;
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
     let mut quick = false;
+    let mut store = None;
     while let Some(arg) = args.peek() {
         match arg.as_str() {
             "-Q" | "-quick" | "--quick" => quick = true,
+            // world.rs: the world store, which a builder is told.
+            "--world-store" => {
+                args.next();
+                store = args.next().map(PathBuf::from);
+                continue;
+            }
             "--batch" | "-batch" => {
                 args.next();
-                return finish(batch(args.collect(), quick));
+                return finish(batch(args.collect(), quick, store));
             }
             _ => break,
         }
         args.next();
     }
-    tty::run(args.collect())
+    // `command-line' reads -Q itself in a terminal session.
+    tty::run(if quick { std::iter::once("-Q".to_owned()).chain(args).collect() } else { args.collect() }, store)
 }
 
 fn finish(result: Result<(), String>) -> ExitCode {
@@ -53,7 +63,7 @@ fn finish(result: Result<(), String>) -> ExitCode {
 
 /// `emacs --batch ARGS`: on an evaluator thread with a deep stack, since
 /// the main thread's is the system's 8 MB.
-fn batch(args: Vec<String>, quick: bool) -> Result<(), String> {
+fn batch(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), String> {
     // startup.el `command-line' consumes these before `command-line-1'.
     let mut args = args.into_iter().peekable();
     let mut quick = quick;
@@ -69,16 +79,15 @@ fn batch(args: Vec<String>, quick: bool) -> Result<(), String> {
     std::thread::Builder::new()
         .name("neomacs-evaluator".into())
         .stack_size(EVALUATOR_STACK_SIZE)
-        .spawn(move || run(&args, quick))
+        .spawn(move || run(&args, quick, store))
         .map_err(|e| format!("spawn evaluator: {e}"))?
         .join()
         .map_err(|_| "the evaluator panicked".to_owned())?
 }
 
-fn run(args: &[String], quick: bool) -> Result<(), String> {
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(80, 25, 1, 1)?;
-    boot(&mut vm)?;
+fn run(args: &[String], quick: bool, store: Option<PathBuf>) -> Result<(), String> {
+    let mut vm = world::boot(store)?;
+    environment_load_path(&mut vm)?;
     vm.set_session_host(Some(Box::new(|code| {
         use std::io::Write;
         let _ = std::io::stdout().flush();
@@ -90,19 +99,31 @@ fn run(args: &[String], quick: bool) -> Result<(), String> {
     Err("kill-emacs returned".into())
 }
 
-/// VM through the batch loadup chain, from source, on the frame geometry
-/// its caller set (GNU batch's initial terminal frame is 80 by 25
-/// one-pixel characters): `noninteractive', the VM's Lisp prelude, then
-/// the bootstrap file, which ends by taking the batch session's startup
-/// steps (`romacs-batch-startup'). An interactive session leaves batch
-/// after it (tty/session.el).
-fn boot(vm: &mut Vm) -> Result<(), String> {
-    let lisp = lisp_dir()?;
-    vm.set_load_path(&load_path::batch_load_path(&lisp)?)?;
+/// VM through the batch loadup chain over LISP with LOAD_PATH, from
+/// source, on the frame geometry its caller set (GNU batch's initial
+/// terminal frame is 80 by 25 one-pixel characters): `noninteractive', the
+/// VM's Lisp prelude, then the bootstrap file, which ends by taking the
+/// batch session's startup steps (`romacs-batch-startup'), unless a world
+/// build stops it at the dump point (world.rs). An interactive session
+/// leaves batch after it (tty/session.el).
+fn boot(vm: &mut Vm, lisp: &Path, load_path: &[PathBuf]) -> Result<(), String> {
+    vm.set_load_path(load_path)?;
     vm.eval_source("(setq noninteractive t)")?;
     vm.install_lisp_prelude()?;
     let bootstrap = lisp.join("session/romacs-loadup-bootstrap.el");
     vm.eval_source(&format!("(load {} nil t t)", lisp_string(&bootstrap.to_string_lossy())))?;
+    Ok(())
+}
+
+/// GNU's init_lread after a dump: `EMACSLOADPATH`, its empty elements
+/// standing for the path the VM booted with. Read after boot, so a world
+/// image does not depend on it.
+fn environment_load_path(vm: &mut Vm) -> Result<(), String> {
+    let Some(env) = std::env::var_os("EMACSLOADPATH") else { return Ok(()) };
+    let elements: Vec<String> = std::env::split_paths(&env).map(|dir| lisp_string(&dir.to_string_lossy())).collect();
+    vm.eval_source(&format!(
+        "(setq load-path (let ((default load-path)) (apply #'append (mapcar (lambda (d) (if (equal d \"\") default (list d))) '({})))))",
+        elements.join(" ")))?;
     Ok(())
 }
 

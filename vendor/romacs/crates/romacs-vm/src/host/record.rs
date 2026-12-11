@@ -633,6 +633,9 @@ fn replay_probe(kind: &str, path: PathBuf) -> Option<()> {
         "fs-type" => { let _ = fs::filesystem_type(&path); }
         "dir-flags" => { let _ = fs::directory_flags(&path); }
         "acl" => { let _ = fs::posix_acl(&path); }
+        // The macOS port's volume probe (fs.rs `case_sensitive`).
+        #[cfg(target_os = "macos")]
+        "case-sensitive" => { let _ = fs::case_sensitive(&path); }
         access => {
             let mut words = access.strip_prefix("access ")?.split(' ');
             let mode = words.next()?.parse().ok()?;
