@@ -1,0 +1,338 @@
+{
+ "system": {
+  "date": "2026-12-10T19:16:30",
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cpus": 12,
+  "python": "3.14.10",
+  "nvim": "NVIM v0.12.6",
+  "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
+  "nvim_path_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
+  "emacs": "GNU Emacs 31.2",
+  "loadavg": [
+   5.09326171875,
+   8.9853515625,
+   11.1376953125
+  ],
+  "term": "xterm-256color 120x40"
+ },
+ "corpus": {
+  "src": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/src40k.rs",
+   "lines": 40000,
+   "bytes": 3019340,
+   "sha256": "1c208e8b0a187fea2439acc31675d8e0950e7111e5389feca4e90ac78f79faf4",
+   "foo_lines": 11861,
+   "foo_occurrences": 11861,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L040000"
+  },
+  "big": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/big15mb.txt",
+   "lines": 199023,
+   "bytes": 15000056,
+   "sha256": "fb6407e7ba462870fa1a095e52cfa011248b168bf99b7e1bd34fb21ac7124cb1",
+   "foo_lines": 59009,
+   "foo_occurrences": 59009,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L199023"
+  }
+ },
+ "windows": {
+  "event_capture_quiet_ms": 60.0,
+  "event_headline_ms": 20.0,
+  "event_sweep_ms": [
+   5.0,
+   10.0,
+   20.0,
+   30.0,
+   50.0
+  ],
+  "shot_capture_quiet_ms": 300.0,
+  "shot_headline_ms": 50.0,
+  "shot_sweep_ms": [
+   10.0,
+   20.0,
+   50.0,
+   100.0,
+   200.0
+  ]
+ },
+ "scenarios": {
+  "cold_start": {
+   "emacs-doom": {
+    "status": "OK",
+    "n_runs": 5,
+    "events_per_run": 1,
+    "window_ms": 50,
+    "last_byte_ms": {
+     "per_run_median": {
+      "n": 5,
+      "median": 27323.510957998224,
+      "min": 24611.302249948494,
+      "max": 31628.42820805963,
+      "p25": 26552.49025009107,
+      "p75": 29581.656542024575
+     },
+     "pooled": {
+      "p50": 27323.510957998224,
+      "p95": 31219.07387485262,
+      "p99": 31546.55734141823,
+      "max": 31628.42820805963
+     }
+    },
+    "first_byte_ms": {
+     "per_run_median": {
+      "n": 5,
+      "median": 224.64287502225488,
+      "min": 221.37504199054092,
+      "max": 268.55533302295953,
+      "p25": 222.25512494333088,
+      "p75": 226.7100840108469
+     },
+     "pooled": {
+      "p50": 224.64287502225488,
+      "p95": 260.186283220537,
+      "max": 268.55533302295953
+     }
+    },
+    "per_run_p95_last_ms": null,
+    "per_run_max_last_ms": null,
+    "window_sweep_median_ms": {
+     "10": 27323.510957998224,
+     "20": 27323.510957998224,
+     "50": 27323.510957998224,
+     "100": 27323.510957998224,
+     "200": 27323.510957998224
+    },
+    "late_bytes_after_window": {
+     "events_with_late_bytes": 0,
+     "events": 5
+    },
+    "flags": [
+     "NOISY (run medians span >25% of median)"
+    ],
+    "token_ms": {
+     "n": 5,
+     "median": 27323.510957998224,
+     "min": 24611.262833932415,
+     "max": 31628.42820805963,
+     "p25": 26552.49025009107,
+     "p75": 29581.656542024575
+    },
+    "extras": {
+     "editor_cpu_ms": {
+      "n": 5,
+      "median": 24294.38704166667,
+      "min": 22709.665041666667,
+      "max": 25950.389125,
+      "p25": 23555.7915,
+      "p75": 24753.528208333333
+     },
+     "quit_ms": {
+      "n": 5,
+      "median": 4107.976874918677,
+      "min": 3963.6064999504015,
+      "max": 5905.950958025642,
+      "p25": 4007.2665830375627,
+      "p75": 4624.158082995564
+     },
+     "responder_answers": {
+      "n": 5,
+      "median": 5.0,
+      "min": 5,
+      "max": 5,
+      "p25": 5.0,
+      "p75": 5.0
+     }
+    },
+    "drift_across_runs": {
+     "spearman": null,
+     "second_half_vs_first": null,
+     "flagged": false,
+     "note": "fewer than 6 runs"
+    },
+    "bimodal": null
+   }
+  }
+ },
+ "raw": {
+  "cold_start": {
+   "emacs-doom": [
+    {
+     "events": [
+      {
+       "first_ms": 222.25512494333088,
+       "bytes": 8164,
+       "chunks": 23,
+       "token_ms": 24611.262833932415,
+       "last_ms": {
+        "10": 24611.302249948494,
+        "20": 24611.302249948494,
+        "50": 24611.302249948494,
+        "100": 24611.302249948494,
+        "200": 24611.302249948494
+       },
+       "late_bytes": {
+        "10": 0,
+        "20": 0,
+        "50": 0,
+        "100": 0,
+        "200": 0
+       }
+      }
+     ],
+     "extras": {
+      "editor_cpu_ms": 22709.665041666667,
+      "quit_ms": 4107.976874918677,
+      "responder_answers": 5
+     },
+     "head_w": "50",
+     "ok": true,
+     "why": "",
+     "wall_s": 29.024425983428955
+    },
+    {
+     "events": [
+      {
+       "first_ms": 221.37504199054092,
+       "bytes": 8164,
+       "chunks": 21,
+       "token_ms": 31628.42820805963,
+       "last_ms": {
+        "10": 31628.42820805963,
+        "20": 31628.42820805963,
+        "50": 31628.42820805963,
+        "100": 31628.42820805963,
+        "200": 31628.42820805963
+       },
+       "late_bytes": {
+        "10": 0,
+        "20": 0,
+        "50": 0,
+        "100": 0,
+        "200": 0
+       }
+      }
+     ],
+     "extras": {
+      "editor_cpu_ms": 25950.389125,
+      "quit_ms": 4007.2665830375627,
+      "responder_answers": 5
+     },
+     "head_w": "50",
+     "ok": true,
+     "why": "",
+     "wall_s": 35.94034695625305
+    },
+    {
+     "events": [
+      {
+       "first_ms": 224.64287502225488,
+       "bytes": 8164,
+       "chunks": 21,
+       "token_ms": 26552.49025009107,
+       "last_ms": {
+        "10": 26552.49025009107,
+        "20": 26552.49025009107,
+        "50": 26552.49025009107,
+        "100": 26552.49025009107,
+        "200": 26552.49025009107
+       },
+       "late_bytes": {
+        "10": 0,
+        "20": 0,
+        "50": 0,
+        "100": 0,
+        "200": 0
+       }
+      }
+     ],
+     "extras": {
+      "editor_cpu_ms": 24294.38704166667,
+      "quit_ms": 5905.950958025642,
+      "responder_answers": 5
+     },
+     "head_w": "50",
+     "ok": true,
+     "why": "",
+     "wall_s": 32.76531267166138
+    },
+    {
+     "events": [
+      {
+       "first_ms": 268.55533302295953,
+       "bytes": 8164,
+       "chunks": 22,
+       "token_ms": 27323.510957998224,
+       "last_ms": {
+        "10": 27323.510957998224,
+        "20": 27323.510957998224,
+        "50": 27323.510957998224,
+        "100": 27323.510957998224,
+        "200": 27323.510957998224
+       },
+       "late_bytes": {
+        "10": 0,
+        "20": 0,
+        "50": 0,
+        "100": 0,
+        "200": 0
+       }
+      }
+     ],
+     "extras": {
+      "editor_cpu_ms": 23555.7915,
+      "quit_ms": 3963.6064999504015,
+      "responder_answers": 5
+     },
+     "head_w": "50",
+     "ok": true,
+     "why": "",
+     "wall_s": 31.597689151763916
+    },
+    {
+     "events": [
+      {
+       "first_ms": 226.7100840108469,
+       "bytes": 8164,
+       "chunks": 21,
+       "token_ms": 29581.656542024575,
+       "last_ms": {
+        "10": 29581.656542024575,
+        "20": 29581.656542024575,
+        "50": 29581.656542024575,
+        "100": 29581.656542024575,
+        "200": 29581.656542024575
+       },
+       "late_bytes": {
+        "10": 0,
+        "20": 0,
+        "50": 0,
+        "100": 0,
+        "200": 0
+       }
+      }
+     ],
+     "extras": {
+      "editor_cpu_ms": 24753.528208333333,
+      "quit_ms": 4624.158082995564,
+      "responder_answers": 5
+     },
+     "head_w": "50",
+     "ok": true,
+     "why": "",
+     "wall_s": 34.51206707954407
+    }
+   ]
+  }
+ },
+ "loadavg_at_scenario_start": {
+  "cold_start": [
+   5.09326171875,
+   8.9853515625,
+   11.1376953125
+  ]
+ }
+}

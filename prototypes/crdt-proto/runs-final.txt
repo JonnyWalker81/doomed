@@ -1,0 +1,43 @@
+## push mode (observer on the funnel)
+plant=None seeds=0..10000 steps=300: 10000 converged, 0 failed; local edits 1500328 (refused 45135), deliveries 1316012, duplicate deliveries 497403; anchors converged in every passing seed; store markers on different positions 42993/120000; log-trimmed resyncs 0
+plant=None seeds=10000..11000 steps=2000: 1000 converged, 0 failed; local edits 999501 (refused 29842), deliveries 879504, duplicate deliveries 219747; anchors converged in every passing seed; store markers on different positions 7399/12000; log-trimmed resyncs 0
+## pull mode (replay of Buffer::since, diff resync past the log)
+plant=None seeds=0..2000 steps=300: 2000 converged, 0 failed; local edits 300298 (refused 0), deliveries 310044, duplicate deliveries 100016; anchors converged in every passing seed; store markers on different positions 10403/24000; log-trimmed resyncs 8960
+## planted faults: each must fail
+FAIL seed 0: step 0: site 0 store != replica
+
+thread 'main' (14911849) panicked at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/io/stdio.rs:1209:9:
+failed printing to stdout: Broken pipe (os error 32)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+plant=NoMap seeds=0..200 steps=300: 0 converged, 200 failed; local edits 0 (refused 0), deliveries 0, duplicate deliveries 0; anchors converged in every passing seed; store markers on different positions 0/0; log-trimmed resyncs 0
+
+thread 'main' (14911859) panicked at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/io/stdio.rs:1209:9:
+failed printing to stdout: Broken pipe (os error 32)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAIL seed 0: step 8: site 0 store != replica
+plant=Echo seeds=0..200 steps=300: 0 converged, 200 failed; local edits 0 (refused 0), deliveries 0, duplicate deliveries 0; anchors converged in every passing seed; store markers on different positions 0/0; log-trimmed resyncs 0
+FAIL seed 0: quiescent: site 0 still defers 65 ops
+
+thread 'main' (14911868) panicked at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/io/stdio.rs:1209:9:
+failed printing to stdout: Broken pipe (os error 32)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+plant=Drop seeds=0..200 steps=300: 0 converged, 200 failed; local edits 0 (refused 0), deliveries 0, duplicate deliveries 0; anchors converged in every passing seed; store markers on different positions 0/0; log-trimmed resyncs 0
+## store markers held to convergence (expected to fail)
+plant=None seeds=0..200 steps=300: 18 converged, 182 failed; local edits 2634 (refused 85), deliveries 2305, duplicate deliveries 902; anchors converged in every passing seed; store markers on different positions 0/216; log-trimmed resyncs 0
+## remote same-length changes as delete+insert (marker divergence comparison)
+plant=NoOverwrite seeds=0..1000 steps=300: 1000 converged, 0 failed; local edits 150305 (refused 4552), deliveries 131591, duplicate deliveries 49825; anchors converged in every passing seed; store markers on different positions 5182/12000; log-trimmed resyncs 0
+plant=None seeds=0..1000 steps=300: 1000 converged, 0 failed; local edits 150305 (refused 4552), deliveries 131591, duplicate deliveries 49825; anchors converged in every passing seed; store markers on different positions 4224/12000; log-trimmed resyncs 0
+## hook cost
+18:56  up 22 days, 19:35, 8 users, load averages: 16.36 12.84 11.99
+15 MiB, 10000 typing inserts per rep, 21 reps (shared: 3)
+Text::insert alone        median    74.8 ns/op  range 32.9..85.0
+funnel, no hook field     median   109.1 ns/op  range 91.9..124.0
+funnel, hook present, off median   108.3 ns/op  range 70.3..116.4
+funnel, replica attached  median 37910.3 ns/op  range 37105.8..38004.7
+attach replica (once)     median    12.6 ms     range 11.0..22.1
+check 3dea3fec
+1 char       to_replica+to_store median     22.9 ns  range 22.8..23.0
+1 CR         to_replica+to_store median     22.9 ns  range 22.7..23.4
+4 KiB paste  to_replica+to_store median   3301.5 ns  range 3256.8..3362.4
+15 MiB text (15728614 bytes): replica retained 35.1 MiB after attach (2.34x text)
+after 100000 typing edits: 119.0 MiB, 880 bytes per edit kept; visible 15761948 deleted 33333 ops 100000

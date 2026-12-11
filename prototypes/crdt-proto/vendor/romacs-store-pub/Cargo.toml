@@ -1,0 +1,15 @@
+[package]
+name = "romacs-store-pub"
+version = "0.1.2"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "romacs-store at romacs 8f4ae40b with Text::insert and Text::remove made pub (bench only)"
+
+[lib]
+name = "romacs_store_pub"
+
+[dependencies]
+rustc-hash = "2"
+arc-swap = "1.9"
+memchr = "2"
+simdutf8 = "0.1"

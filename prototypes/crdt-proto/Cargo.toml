@@ -1,0 +1,17 @@
+[package]
+name = "crdt-proto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+romacs-store-pub = { path = "vendor/romacs-store-pub" }
+text = { git = "https://github.com/zed-industries/zed", rev = "9d8742092a526bc4ed23267ffca6d72cbbd701bf" }
+clock = { git = "https://github.com/zed-industries/zed", rev = "9d8742092a526bc4ed23267ffca6d72cbbd701bf" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+debug = false
+
+[workspace]

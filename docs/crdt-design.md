@@ -15,7 +15,7 @@ romacs-store stays the only owner of buffer text. A shared buffer also holds a r
 
 ## Prototype results
 
-The prototype is a standalone cargo project at `/private/tmp/claude-501/s/633463594803/scratchpad/crdt-proto`. It uses romacs-store at romacs 8f4ae40b (the same source as `vendor/romacs`) and Zed's crates at rev 9d8742092a526bc4ed23267ffca6d72cbbd701bf. `sh run-all.sh` reruns every number below.
+The prototype is a standalone cargo project at `prototypes/crdt-proto`. It uses romacs-store at romacs 8f4ae40b (the same source as `vendor/romacs`) and Zed's crates at rev 9d8742092a526bc4ed23267ffca6d72cbbd701bf. `sh run-all.sh` reruns every number below.
 
 Two sites each hold a store and a replica with distinct replica ids. Both make random inserts, deletes, same-length overwrites, and region replacements, with multibyte text, `\r\n`, and lone `\r`. The network delivers operations in random order, late, and twice. Every step checks that each store equals its replica under the mapping. After all operations are delivered, the run checks that both stores hold the same bytes, that no operation is still deferred, and that positions placed before the run agree at both sites.
 

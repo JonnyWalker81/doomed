@@ -114,7 +114,8 @@ def corpus_line(i: int, rng: random.Random) -> str:
 def gen_corpus(corpus_dir: str) -> dict:
     os.makedirs(corpus_dir, exist_ok=True)
     out = {}
-    for key, fname, min_bytes, min_lines in (("src", "src40k.rs", 0, 40000), ("big", "big15mb.txt", 15_000_000, 0)):
+    for key, fname, min_bytes, min_lines in (("src", "src40k.rs", 0, 40000), ("big", "big15mb.txt", 15_000_000, 0),
+                                              ("mid", "src8k.rs", 0, 8000)):
         rng = random.Random(0x4E454F4D + len(key))
         lines, size, i = [], 0, 0
         while i < min_lines or size < min_bytes:
@@ -214,9 +215,16 @@ class Capture:
     eof: bool
 
 
+SESSIONS = []     # every Session made since the last run_once cleared it (stats are read from the last)
+
+
 class Session:
-    def __init__(self, argv, cwd, prompts=(), raw_tty=False, env_extra=()):
+    def __init__(self, argv, cwd, prompts=(), raw_tty=False, env_extra=(), graceful=None):
         self.argv, self.prompts, self.fired = list(argv), list(prompts), set()
+        self.graceful = graceful          # keys that end the editor cleanly in close(), so it can print its stats
+        self.stats_text = b""             # everything read after the editor's `neomacs-stats` marker appeared
+        self._tail = b""
+        SESSIONS.append(self)
         self.responder = Responder()
         self.eof = False
         self.status = None
@@ -259,6 +267,9 @@ class Session:
         if reply:
             os.write(self.fd, reply)
         data += d
+        if self.stats_text or b"neomacs-stats" in self._tail + d:
+            self.stats_text += d
+        self._tail = d[-16:]
         for trig, rep in self.prompts:
             if trig not in self.fired and trig in data[-(len(trig) + len(d)):]:
                 self.fired.add(trig)
@@ -332,6 +343,12 @@ class Session:
         return None, None
 
     def close(self):
+        if self.status is None and self.graceful and not self.eof:
+            try:
+                os.write(self.fd, self.graceful)
+                self.wait_exit(4.0)
+            except OSError:
+                pass
         if self.status is None:
             try:
                 os.kill(self.pid, signal.SIGKILL)
@@ -369,10 +386,17 @@ class Adapter:
     subst_done: Callable[[int, int], bytes]  # (occurrences, lines) -> text the editor prints when finished
     startup_prompts: tuple = ()
     quit_prompts: tuple = ()
-    scenarios: tuple = ("cold_start", "open_40k", "open_15mb", "keystroke", "motion", "bulk_replace", "scroll")
+    scenarios: tuple = ("cold_start", "open_40k", "open_15mb", "keystroke", "motion", "bulk_replace", "scroll",
+                       "keystroke_lnabs", "motion_lnabs", "keystroke_lnrel", "motion_lnrel",
+                       "keystroke_mid", "motion_mid", "keystroke_mid_lnrel", "motion_mid_lnrel")
     env: tuple = ()                    # extra environment, (name, value) pairs
     check_screen: bool = True          # False for planted-failure adapters whose screen shows nothing useful
     label: str = ""
+    settle_s: float = 0.0              # after first paint, drain until this long a quiet before the keys start (async plugins)
+    needs_env: str = ""                # name of an env var that must be set for this adapter to run (else NOT MEASURED)
+    collect_stats: bool = False        # editor prints `neomacs-stats k=v ...` to stderr on exit; parse it into the run
+    ln_abs: bytes = b""                # keys that turn absolute line numbers on in the current buffer
+    ln_rel: bytes = b""                # keys that turn relative line numbers on (current line shown as 0 or its number)
 
     def argv(self, file=None):
         return list(self.argv_prefix) + ([file] if file else [])
@@ -403,7 +427,21 @@ NVIM = Adapter(
     cursor_query=lambda p: NVIM_ESC + (":call writefile([line('.')], '%s')\r" % p).encode(),
     subst_prep=NVIM_ESC + b":%s/foo/bar/g", subst_commit=b"\r",
     subst_done=lambda occ, lines: b"%d substitutions on %d lines" % (occ, lines),
+    ln_abs=NVIM_ESC + b":set number norelativenumber\r", ln_rel=NVIM_ESC + b":set number relativenumber\r",
+    label="bare nvim --clean (unwrapped binary, no config, no plugins)",
 )
+# nvim-user: the `nvim` on PATH (a nixvim wrapper whose config is ~40 plugins: treesitter, blink.cmp, copilot,
+# supermaven, an LSP set that includes rust_analyzer, lualine, gitsigns...) run the way the user runs it, no --clean.
+# Nothing of the user's is written and no credentials are readable: HOME and the XDG dirs point at a scratch tree.
+# The data dir is a copy-on-write clone of ~/.local/share/nvim so parsers and plugin data still load. Cargo/rustup
+# stay at their real (read-only) homes so rust-analyzer's rustup shim can find its toolchain.
+NVIM_USER_HOME = os.environ.get("BENCH_NVIM_USER_HOME", os.path.join(SCRATCH, "nvim-user-home"))
+NVIM_USER = dataclasses.replace(
+    NVIM, name="nvim-user", argv_prefix=(shutil.which("nvim"),), splash=b"Recent Files", settle_s=1.5,
+    env=(("HOME", NVIM_USER_HOME), ("XDG_DATA_HOME", os.path.join(NVIM_USER_HOME, "share")),
+         ("XDG_CONFIG_HOME", os.path.join(NVIM_USER_HOME, "config")), ("XDG_CACHE_HOME", os.path.join(NVIM_USER_HOME, "cache")),
+         ("CARGO_HOME", os.path.expanduser("~/.cargo")), ("RUSTUP_HOME", os.path.expanduser("~/.rustup"))),
+    label="the user's nixvim config (about 40 plugins), no --clean, state redirected to scratch")
 EMACS = Adapter(
     name="emacs", argv_prefix=("emacs", "-nw", "-Q"), splash=b"GNU Emacs",
     quit_keys=b"\x18\x03",
@@ -414,13 +452,46 @@ EMACS = Adapter(
     subst_prep=b"\x1b<\x1bxreplace-string\rfoo\rbar", subst_commit=b"\r",
     subst_done=lambda occ, lines: b"Replaced %d occurrences" % occ,
     startup_prompts=((b"really open", b"y"),),
+    ln_abs=b"\x1bxdisplay-line-numbers-mode\r", ln_rel=b"\x1b:(setq display-line-numbers 'relative)\r",
 )
+# neomacs today: vanilla romacs Lisp, GNU Emacs keys, no init file (so the emacs -Q adapter's keys apply).
+# The binary is a copy made at the start of the session so a rebuild cannot change it mid-run; the copy does
+# not sit next to the build record, so the Lisp tree is named with ROMACS_RUNTIME_ROOT.
+NEOMACS_BIN = os.environ.get("BENCH_NEOMACS_BIN", os.path.join(SCRATCH, "bench-bin", "neomacs"))
+NEOMACS_ROOT = os.environ.get("BENCH_NEOMACS_ROOT", os.path.join(os.path.dirname(os.path.dirname(HERE)), "vendor", "romacs"))
+NEOMACS = dataclasses.replace(
+    EMACS, name="neomacs", argv_prefix=(NEOMACS_BIN,), splash=b"This buffer is for text that is not saved",
+    collect_stats=True,
+    env=(("NEOMACS_TTY_STATS", "1"), ("ROMACS_RUNTIME_ROOT", NEOMACS_ROOT)),
+    label="vanilla romacs Lisp, no init file, GNU Emacs keys")
+# neomacs-doom: neomacs with the user's Doom config (evil, vim keys). The tty frontend does not load an init file
+# yet, so this is not run unless BENCH_NEOMACS_DOOM_BIN names a binary that does. Then also set
+# BENCH_NEOMACS_DOOM_ENV="NAME=VALUE,NAME=VALUE" for whatever points it at the Doom tree (its init directory, DOOMDIR),
+# and BENCH_NEOMACS_DOOM_ARGS="--flag,--flag" for argv between the binary and the file.
+# Keys are evil's: C-g leaves nothing half-typed (ESC would combine with the next byte into a Meta key), `i` / ESC
+# enter and leave insert state, `:` is ex, C-f pages, and M-: reads a Lisp form for the cursor-line probe.
+def _doom_env():
+    pairs = [kv.split("=", 1) for kv in os.environ.get("BENCH_NEOMACS_DOOM_ENV", "").split(",") if "=" in kv]
+    return tuple(("NEOMACS_TTY_STATS", "1"),) + tuple((k, v) for k, v in pairs)
+
+
+NEOMACS_DOOM = dataclasses.replace(
+    NVIM, name="neomacs-doom",
+    argv_prefix=(os.environ.get("BENCH_NEOMACS_DOOM_BIN", NEOMACS_BIN),) + tuple(a for a in os.environ.get("BENCH_NEOMACS_DOOM_ARGS", "").split(",") if a),
+    splash=b"DOOM v", needs_env="BENCH_NEOMACS_DOOM_BIN", collect_stats=True, env=_doom_env(),
+    quit_keys=b"\x07:qa!\r", goto=lambda n: b"\x07%dG0" % n, top=b"\x07gg", bottom=b"\x07G",
+    insert_off=b"\x1b", pagedown=b"\x06",
+    save=lambda p: b"\x07:w! %s\r" % p.encode(),
+    cursor_query=lambda p: b"\x1b:" + ('(write-region (number-to-string (line-number-at-pos)) nil "%s")\r' % p).encode(),
+    subst_prep=b"\x07:%s/foo/bar/g", subst_done=lambda occ, lines: b"%d substitutions on %d lines" % (occ, lines),
+    ln_abs=b"\x1b:(setq display-line-numbers t)\r", ln_rel=b"\x1b:(setq display-line-numbers 'relative)\r",
+    label="neomacs with the Doom config (evil keys); runs only when BENCH_NEOMACS_DOOM_BIN is set")
 # Doom: the user's own ~/.config/emacs is not bootable on the installed Emacs (it was synced for 31.1;
 # `doom sync` would modify it), so Doom runs from a scratch copy that was re-synced for this Emacs.
 DOOM_COPY = os.environ.get("BENCH_DOOM_COPY", os.path.join(SCRATCH, "doom-copy"))
 EMACS_DOOM = dataclasses.replace(
     EMACS, name="emacs-doom", argv_prefix=("emacs", "-nw", "--init-directory", os.path.join(DOOM_COPY, "emacs")),
-    splash=b"Doom", quit_prompts=((b"Really", b"y"),), scenarios=("cold_start",),
+    splash=b"DOOM v", quit_prompts=((b"Really", b"y"),), scenarios=("cold_start",),
     env=(("DOOMDIR", os.path.join(DOOM_COPY, "doom.d")),),
     label="startup only; Doom Emacs from a scratch copy of the user's config, not the user's tree")
 
@@ -435,7 +506,7 @@ PLANTED = {
     "emacs-readonly-buffer": dataclasses.replace(
         EMACS, name="emacs-readonly-buffer", label="emacs with the visited buffer read-only; write-file still succeeds"),
 }
-ADAPTERS = {a.name: a for a in (NVIM, EMACS, EMACS_DOOM)}
+ADAPTERS = {a.name: a for a in (NVIM_USER, NVIM, EMACS, NEOMACS, NEOMACS_DOOM, EMACS_DOOM)}
 
 
 def open_argv(ad: Adapter, file: Optional[str]):
@@ -561,10 +632,11 @@ def file_tokens(corpus_entry):
     return (b"L000001", b"L000035")
 
 
-def open_editor(ad, ctx, d, key, quiet=SHOT_CAPTURE_QUIET):
+def open_editor(ad, ctx, d, key, quiet=SHOT_CAPTURE_QUIET, probe_settle=False):
     """Spawn the editor on a per-run copy of a corpus file and wait for the first full paint."""
     path = ctx.copy_corpus(key, d) if key else None
-    sess = Session(open_argv(ad, path), cwd=d, prompts=ad.startup_prompts, env_extra=ad.env)
+    sess = Session(open_argv(ad, path), cwd=d, prompts=ad.startup_prompts, env_extra=ad.env,
+                   graceful=ad.quit_keys if ad.collect_stats else None)
     toks = () if not ad.check_screen else ((file_tokens(None)) if key else (ad.splash,))
     cap = sess.capture(tokens=toks, quiet=quiet, first_timeout=quiet if not toks else 20, timeout=60)
     if toks and not cap.ok:
@@ -574,6 +646,10 @@ def open_editor(ad, ctx, d, key, quiet=SHOT_CAPTURE_QUIET):
         sess.close()
         raise Fail("no output at startup")
     ev = analyze(cap.chunks, sess.t_spawn, SHOT_SWEEP_W, start=cap.tok_idx or 0) if cap.chunks else {}
+    if ev and (ad.settle_s or probe_settle):
+        late = sess.capture(quiet=max(ad.settle_s, 1.0), first_timeout=max(ad.settle_s, 1.0), timeout=10)
+        ev["settled_ms"] = ((late.chunks[-1][0] if late.chunks else cap.chunks[-1][0]) - sess.t_spawn) * 1e3
+        ev["settle_bytes"] = len(late.data)
     return sess, path, ev
 
 
@@ -647,18 +723,19 @@ def event_loop(sess, keys_iter, label):
 # ---------------------------------------------------------------------------- scenarios
 
 def sc_cold_start(ad, ctx, d):
-    sess, _, ev = open_editor(ad, ctx, d, None)
+    sess, _, ev = open_editor(ad, ctx, d, None, probe_settle=True)
     try:
         cpu = sess.cpu_ms()
         quit_ms = quit_editor(ad, sess)
     finally:
         sess.close()
-    return dict(events=[ev], extras=dict(editor_cpu_ms=cpu, quit_ms=quit_ms, responder_answers=sess.responder.answered), head_w="50")
+    return dict(events=[ev], extras=dict(editor_cpu_ms=cpu, quit_ms=quit_ms, responder_answers=sess.responder.answered,
+                                         settled_ms=ev.get("settled_ms", 0), settle_bytes=ev.get("settle_bytes", 0)), head_w="50")
 
 
 def sc_open(key):
     def run(ad, ctx, d):
-        sess, _, ev = open_editor(ad, ctx, d, key)
+        sess, _, ev = open_editor(ad, ctx, d, key, probe_settle=True)
         try:
             cpu = sess.cpu_ms()
             # effect check: jump to the end and see the last line of the file on screen
@@ -669,14 +746,41 @@ def sc_open(key):
             quit_ms = quit_editor(ad, sess)
         finally:
             sess.close()
-        return dict(events=[ev], extras=dict(editor_cpu_ms=cpu, quit_ms=quit_ms), head_w="50")
+        return dict(events=[ev], extras=dict(editor_cpu_ms=cpu, quit_ms=quit_ms, settled_ms=ev.get("settled_ms", 0),
+                                             settle_bytes=ev.get("settle_bytes", 0)), head_w="50")
     return run
 
 
-def sc_keystroke(ad, ctx, d):
-    sess, path, _ = open_editor(ad, ctx, d, "src")
+def enable_line_numbers(sess, ad, mode):
+    """mode 'abs' or 'rel'. Then check the gutter is on screen: the editor shows the target line's number."""
+    sess.send(ad.ln_abs if mode == "abs" else ad.ln_rel)
+    sess.settle(0.3, timeout=10)
+
+
+def check_gutter(sess, ad, mode, line):
+    """After a goto to LINE with numbers on, read the row gutters from the bytes the editor wrote.
+    Absolute: five-digit numbers near LINE start many rows. Relative: small offsets 1..19 start many rows
+    and at most the cursor row (vim's `number relativenumber`) shows an absolute number."""
+    sess.send(ad.goto(line))
+    cap = sess.settle(0.3, timeout=15, tokens=(b"L%06d" % line,))
+    txt = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]|\r\n", b"\x00", cap.data)
+    absn = {int(m) for m in re.findall(rb"\x00 *(\d{5}) ", txt)}
+    reln = {int(m) for m in re.findall(rb"\x00 *(\d{1,2}) ", txt)} & set(range(1, 20))
+    if mode == "abs" and len(absn) < 10:
+        raise Fail(f"effect check: absolute line numbers on, but only {len(absn)} gutter numbers near {line} were drawn")
+    if mode == "rel" and (len(reln) < 8 or len(absn) > 2):
+        raise Fail(f"effect check: relative line numbers on, but gutter shows {len(reln)} distinct offsets and "
+                   f"{len(absn)} absolute numbers")
+
+
+def sc_keystroke(ad, ctx, d, ln=None, key="src", target=KEY_TARGET_LINE):
+    sess, path, _ = open_editor(ad, ctx, d, key)
     try:
-        goto_and_wait(sess, ad, KEY_TARGET_LINE)
+        if ln:
+            enable_line_numbers(sess, ad, ln)
+            check_gutter(sess, ad, ln, target)
+        else:
+            goto_and_wait(sess, ad, target)
         if ad.insert_on:
             sess.send(ad.insert_on)
             sess.settle(0.3, timeout=5)
@@ -686,21 +790,25 @@ def sc_keystroke(ad, ctx, d):
             sess.send(ad.insert_off)
             sess.settle(0.3, timeout=5)
         lines = open(path, "rb").read().split(b"\n")
-        lines[KEY_TARGET_LINE - 1] = typed + lines[KEY_TARGET_LINE - 1]
+        lines[target - 1] = typed + lines[target - 1]
         check_buffer(sess, ad, d, b"\n".join(lines), "key")
     finally:
         sess.close()
     return dict(events=events, extras=extras, head_w="20")
 
 
-def sc_motion(ad, ctx, d):
-    sess, path, _ = open_editor(ad, ctx, d, "src")
+def sc_motion(ad, ctx, d, ln=None, key="src", start=MOTION_START_LINE):
+    sess, path, _ = open_editor(ad, ctx, d, key)
     try:
-        goto_and_wait(sess, ad, MOTION_START_LINE)
+        if ln:
+            enable_line_numbers(sess, ad, ln)
+            check_gutter(sess, ad, ln, start)
+        else:
+            goto_and_wait(sess, ad, start)
         events, extras = event_loop(sess, (ad.motion for _ in range(ctx.nkeys)), "motion")
         line = query_cursor_line(sess, ad, d, "motion")
-        if line != MOTION_START_LINE + ctx.nkeys:
-            raise Fail(f"effect check: cursor on line {line}, expected {MOTION_START_LINE + ctx.nkeys}")
+        if line != start + ctx.nkeys:
+            raise Fail(f"effect check: cursor on line {line}, expected {start + ctx.nkeys}")
     finally:
         sess.close()
     return dict(events=events, extras=extras, head_w="20")
@@ -743,12 +851,24 @@ def sc_bulk(ad, ctx, d):
 
 
 SCENARIOS = {"cold_start": sc_cold_start, "open_40k": sc_open("src"), "open_15mb": sc_open("big"),
-             "keystroke": sc_keystroke, "motion": sc_motion, "bulk_replace": sc_bulk, "scroll": sc_scroll}
+             "keystroke": sc_keystroke, "motion": sc_motion, "bulk_replace": sc_bulk, "scroll": sc_scroll,
+             # line-number variants (the user's Doom config turns on relative numbers)
+             "keystroke_lnabs": lambda ad, ctx, d: sc_keystroke(ad, ctx, d, "abs"),
+             "motion_lnabs": lambda ad, ctx, d: sc_motion(ad, ctx, d, "abs"),
+             "keystroke_lnrel": lambda ad, ctx, d: sc_keystroke(ad, ctx, d, "rel"),
+             "motion_lnrel": lambda ad, ctx, d: sc_motion(ad, ctx, d, "rel"),
+             # the same on an 8000-line, 0.6 MB file: below the user's snacks `bigfile` threshold (1.5 MB), so the
+             # config's treesitter, LSP and gutter features are all active, as on a normal source file
+             "keystroke_mid": lambda ad, ctx, d: sc_keystroke(ad, ctx, d, key="mid", target=4000),
+             "motion_mid": lambda ad, ctx, d: sc_motion(ad, ctx, d, key="mid", start=2000),
+             "keystroke_mid_lnrel": lambda ad, ctx, d: sc_keystroke(ad, ctx, d, "rel", key="mid", target=4000),
+             "motion_mid_lnrel": lambda ad, ctx, d: sc_motion(ad, ctx, d, "rel", key="mid", start=2000)}
 
 
 def run_once(ad, scn, ctx):
     d = ctx.run_dir()
     t = time.time()
+    SESSIONS.clear()
     try:
         r = SCENARIOS[scn](ad, ctx, d)
         r.update(ok=True, why="")
@@ -757,6 +877,10 @@ def run_once(ad, scn, ctx):
     except Exception:
         r = dict(ok=False, why="harness error: " + traceback.format_exc(limit=3), events=[], extras={})
     r["wall_s"] = time.time() - t
+    for sess in SESSIONS:
+        m = re.search(rb"neomacs-stats ([^\r\n]*)", sess.stats_text)
+        if m:
+            r["internal_stats"] = {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).decode().split())}
     shutil.rmtree(d, ignore_errors=True)
     return r
 
@@ -786,6 +910,10 @@ def summarize(runs):
         out["token_ms"] = spread([e["token_ms"] for e in ev_all])
     ex_keys = runs[0]["extras"].keys()
     out["extras"] = {k: spread([r["extras"][k] for r in runs]) for k in ex_keys if all(isinstance(r["extras"].get(k), (int, float)) for r in runs)}
+    stat_runs = [r["internal_stats"] for r in runs if "internal_stats" in r]
+    if stat_runs:
+        out["internal_stats_median"] = {k: statistics.median(x[k] for x in stat_runs) for k in stat_runs[0] if all(k in x for x in stat_runs)}
+        out["internal_stats_runs_with_report"] = len(stat_runs)
     out["drift_across_runs"] = drift_flag(run_med)
     if out["drift_across_runs"]["flagged"]:
         out["flags"].append("DRIFT across runs")
@@ -881,11 +1009,11 @@ def main():
     ap.add_argument("cmd", choices=["all", "corpus", "floor", "run", "selftest"])
     ap.add_argument("--corpus", default=DEFAULT_CORPUS)
     ap.add_argument("--work", default=DEFAULT_WORK)
-    ap.add_argument("--editors", default="nvim,emacs")
+    ap.add_argument("--editors", default="nvim-user,nvim,emacs,neomacs,neomacs-doom")
     ap.add_argument("--scenarios", default=",".join(NVIM.scenarios))
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--doom-runs", type=int, default=10)
-    ap.add_argument("--out", default=os.path.join(HERE, "results", "baseline.json"))
+    ap.add_argument("--out", default=os.path.join(HERE, "results", f"neomacs-{datetime.date.today().isoformat()}.json"))
     a = ap.parse_args()
 
     corpus = gen_corpus(a.corpus)
@@ -911,8 +1039,11 @@ def main():
         if a.cmd == "all":
             result["load_before"] = os.getloadavg()
         for scn in a.scenarios.split(","):
-            group = [ad for ad in eds if scn in ad.scenarios]
+            group = [ad for ad in eds if scn in ad.scenarios and (not ad.needs_env or os.environ.get(ad.needs_env))]
             result.setdefault("loadavg_at_scenario_start", {})[scn] = os.getloadavg()
+            for ad in eds:
+                if ad.needs_env and not os.environ.get(ad.needs_env) and scn in ad.scenarios:
+                    result["scenarios"].setdefault(scn, {})[ad.name] = dict(status="NOT MEASURED", why=f"{ad.needs_env} is not set")
             runs = {ad.name: [] for ad in group}
             for i in range(a.runs):                 # alternate editors run by run so drift hits both
                 for ad in group:

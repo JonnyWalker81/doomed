@@ -1,0 +1,4 @@
+plant=None seeds=0..20000 steps=300: 20000 converged, 0 failed; local edits 3000105 (refused 89893), deliveries 2632152, duplicate deliveries 994951; anchors converged in every passing seed; store markers on different positions 85501/240000
+$B --seeds 20000 --steps 300  129.59s user 1.15s system 99% cpu 2:11.79 total
+plant=None seeds=20000..22000 steps=2000: 2000 converged, 0 failed; local edits 1999942 (refused 60155), deliveries 1759143, duplicate deliveries 439802; anchors converged in every passing seed; store markers on different positions 14709/24000
+$B --seeds 2000 --start 20000 --steps 2000  263.58s user 1.55s system 98% cpu 4:30.06 total
