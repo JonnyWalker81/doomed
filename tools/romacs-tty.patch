@@ -1,0 +1,697 @@
+diff -ruN a/crates/romacs-font/Cargo.toml b/crates/romacs-font/Cargo.toml
+--- a/crates/romacs-font/Cargo.toml	2026-12-10 18:14:32
++++ b/crates/romacs-font/Cargo.toml	2026-12-10 18:56:19
+@@ -25,6 +25,14 @@
+ yeslogic-fontconfig-sys.workspace = true
+ freetype-rs.workspace = true
+ 
++# macOS ships neither library: Fontconfig is opened at run time, which a
++# layout in character cells (a terminal's) never does, and FreeType is
++# built from its bundled source.
++[target.'cfg(target_os = "macos")'.dependencies]
++fontconfig = { workspace = true, features = ["dlopen"] }
++yeslogic-fontconfig-sys = { workspace = true, features = ["dlopen"] }
++freetype-rs = { workspace = true, features = ["bundled"] }
++
+ [dev-dependencies]
+ romacs-renderer-wgpu = { workspace = true, features = ["test-gpu"] }
+ romacs-test-fonts.workspace = true
+diff -ruN a/crates/romacs-font/src/fc.rs b/crates/romacs-font/src/fc.rs
+--- a/crates/romacs-font/src/fc.rs	2026-12-10 18:14:32
++++ b/crates/romacs-font/src/fc.rs	2026-12-10 18:57:13
+@@ -15,6 +15,13 @@
+ //! owner per handle, each call beside why it is sound.
+ 
+ use fontconfig_sys as sys;
++
++/// Fontconfig's function NAME: linked, or on macOS, which ships no
++/// Fontconfig, from the library opened at its first use.
++#[cfg(not(target_os = "macos"))]
++macro_rules! fc { ($name:ident) => { sys::$name }; }
++#[cfg(target_os = "macos")]
++macro_rules! fc { ($name:ident) => { *sys::statics::LIB.$name }; }
+ use std::ffi::{CStr, c_int};
+ use std::marker::PhantomData;
+ use std::ptr::{NonNull, null_mut};
+@@ -51,7 +58,7 @@
+     pub fn new() -> Option<Self> {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: FcPatternCreate takes nothing; a null result is refused.
+-        Owned::new(unsafe { sys::FcPatternCreate() }, sys::FcPatternDestroy).map(Self)
++        Owned::new(unsafe { fc!(FcPatternCreate)() }, fc!(FcPatternDestroy)).map(Self)
+     }
+ 
+     /// Add VALUE under KEY; false when Fontconfig refuses.
+@@ -59,21 +66,21 @@
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the pattern is live; KEY and VALUE are NUL-terminated,
+         // and Fontconfig copies VALUE.
+-        unsafe { sys::FcPatternAddString(self.0.get(), key.as_ptr(), value.as_ptr().cast()) != 0 }
++        unsafe { fc!(FcPatternAddString)(self.0.get(), key.as_ptr(), value.as_ptr().cast()) != 0 }
+     }
+ 
+     pub fn add_charset(&mut self, key: &CStr, charset: &CharSet) -> bool {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: both are live and KEY is NUL-terminated; Fontconfig takes
+         // its own reference to the charset.
+-        unsafe { sys::FcPatternAddCharSet(self.0.get(), key.as_ptr(), charset.0.get()) != 0 }
++        unsafe { fc!(FcPatternAddCharSet)(self.0.get(), key.as_ptr(), charset.0.get()) != 0 }
+     }
+ 
+     pub fn add_langset(&mut self, key: &CStr, langs: &LangSet) -> bool {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: both are live and KEY is NUL-terminated; Fontconfig copies
+         // the language set.
+-        unsafe { sys::FcPatternAddLangSet(self.0.get(), key.as_ptr(), langs.0.get()) != 0 }
++        unsafe { fc!(FcPatternAddLangSet)(self.0.get(), key.as_ptr(), langs.0.get()) != 0 }
+     }
+ 
+     /// Apply CONFIG's match rules, then the defaults, as a pattern is
+@@ -82,8 +89,8 @@
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the pattern and the configuration are live.
+         unsafe {
+-            sys::FcConfigSubstitute(config.0.get(), self.0.get(), sys::FcMatchPattern);
+-            sys::FcDefaultSubstitute(self.0.get());
++            fc!(FcConfigSubstitute)(config.0.get(), self.0.get(), sys::FcMatchPattern);
++            fc!(FcDefaultSubstitute)(self.0.get());
+         }
+     }
+ }
+@@ -94,13 +101,13 @@
+     pub fn new() -> Option<Self> {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: FcCharSetCreate takes nothing; a null result is refused.
+-        Owned::new(unsafe { sys::FcCharSetCreate() }, sys::FcCharSetDestroy).map(Self)
++        Owned::new(unsafe { fc!(FcCharSetCreate)() }, fc!(FcCharSetDestroy)).map(Self)
+     }
+ 
+     pub fn add(&mut self, ch: u32) -> bool {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the charset is live.
+-        unsafe { sys::FcCharSetAddChar(self.0.get(), ch) != 0 }
++        unsafe { fc!(FcCharSetAddChar)(self.0.get(), ch) != 0 }
+     }
+ }
+ 
+@@ -110,13 +117,13 @@
+     pub fn new() -> Option<Self> {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: FcLangSetCreate takes nothing; a null result is refused.
+-        Owned::new(unsafe { sys::FcLangSetCreate() }, sys::FcLangSetDestroy).map(Self)
++        Owned::new(unsafe { fc!(FcLangSetCreate)() }, fc!(FcLangSetDestroy)).map(Self)
+     }
+ 
+     pub fn add(&mut self, lang: &CStr) -> bool {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the set is live and LANG NUL-terminated; Fontconfig copies it.
+-        unsafe { sys::FcLangSetAdd(self.0.get(), lang.as_ptr().cast()) != 0 }
++        unsafe { fc!(FcLangSetAdd)(self.0.get(), lang.as_ptr().cast()) != 0 }
+     }
+ }
+ 
+@@ -127,12 +134,12 @@
+     pub fn of(keys: &[&CStr]) -> Option<Self> {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: FcObjectSetCreate takes nothing; a null result is refused.
+-        let set = Owned::new(unsafe { sys::FcObjectSetCreate() }, sys::FcObjectSetDestroy)?;
++        let set = Owned::new(unsafe { fc!(FcObjectSetCreate)() }, fc!(FcObjectSetDestroy))?;
+         for key in keys {
+             // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+             // SAFETY: the set is live and KEY NUL-terminated; Fontconfig
+             // copies the name.
+-            if unsafe { sys::FcObjectSetAdd(set.get(), key.as_ptr()) } == 0 {
++            if unsafe { fc!(FcObjectSetAdd)(set.get(), key.as_ptr()) } == 0 {
+                 return None;
+             }
+         }
+@@ -148,8 +155,8 @@
+     pub fn list(config: &Config, pattern: &Pattern, objects: &ObjectSet) -> Option<Self> {
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: all three are live.
+-        let set = unsafe { sys::FcFontList(config.0.get(), pattern.0.get(), objects.0.get()) };
+-        Owned::new(set, sys::FcFontSetDestroy).map(Self)
++        let set = unsafe { fc!(FcFontList)(config.0.get(), pattern.0.get(), objects.0.get()) };
++        Owned::new(set, fc!(FcFontSetDestroy)).map(Self)
+     }
+ 
+     /// `FcFontSort` without trimming: every face of CONFIG, in its
+@@ -159,8 +166,8 @@
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the configuration and pattern are live, `result` a live
+         // local, and the null charset pointer asks for no coverage union.
+-        let set = unsafe { sys::FcFontSort(config.0.get(), pattern.0.get(), 0, null_mut(), &mut result) };
+-        Owned::new(set, sys::FcFontSetDestroy).map(Self)
++        let set = unsafe { fc!(FcFontSort)(config.0.get(), pattern.0.get(), 0, null_mut(), &mut result) };
++        Owned::new(set, fc!(FcFontSetDestroy)).map(Self)
+     }
+ 
+     pub fn patterns(&self) -> impl Iterator<Item = PatternRef<'_>> {
+@@ -194,7 +201,7 @@
+ fn config_set(config: &Config, which: sys::FcSetName) -> &[*mut sys::FcPattern] {
+     // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+     // SAFETY: the configuration is live and owns the set.
+-    let set = unsafe { sys::FcConfigGetFonts(config.0.get(), which) };
++    let set = unsafe { fc!(FcConfigGetFonts)(config.0.get(), which) };
+     if set.is_null() { &[] } else { pattern_slice(set) }
+ }
+ 
+@@ -235,7 +242,7 @@
+         // SAFETY: the pattern is live while its set is; Fontconfig points
+         // VALUE into the pattern's own storage, which is copied out at once.
+         let text = unsafe {
+-            if sys::FcPatternGetString(self.ptr.as_ptr(), key.as_ptr(), n, &mut value)
++            if fc!(FcPatternGetString)(self.ptr.as_ptr(), key.as_ptr(), n, &mut value)
+                 != sys::FcResultMatch
+                 || value.is_null()
+             {
+@@ -259,7 +266,7 @@
+         let mut value = 0;
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the pattern is live; `value` is a live local.
+-        let found = unsafe { sys::FcPatternGetInteger(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
++        let found = unsafe { fc!(FcPatternGetInteger)(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
+         (found == sys::FcResultMatch).then_some(value)
+     }
+ 
+@@ -267,7 +274,7 @@
+         let mut value = 0;
+         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+         // SAFETY: the pattern is live; `value` is a live local.
+-        let found = unsafe { sys::FcPatternGetBool(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
++        let found = unsafe { fc!(FcPatternGetBool)(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
+         (found == sys::FcResultMatch).then_some(value != 0)
+     }
+ 
+@@ -278,10 +285,10 @@
+         // SAFETY: the pattern is live; the charset it yields is the
+         // pattern's own and is only read while the pattern lives.
+         unsafe {
+-            sys::FcPatternGetCharSet(self.ptr.as_ptr(), fontconfig::FC_CHARSET.as_ptr(), 0, &mut charset)
++            fc!(FcPatternGetCharSet)(self.ptr.as_ptr(), fontconfig::FC_CHARSET.as_ptr(), 0, &mut charset)
+                 == sys::FcResultMatch
+                 && !charset.is_null()
+-                && sys::FcCharSetHasChar(charset, u32::from(ch)) != 0
++                && fc!(FcCharSetHasChar)(charset, u32::from(ch)) != 0
+         }
+     }
+ }
+@@ -308,10 +315,10 @@
+         // null config references the current one, which this owner releases
+         // once.
+         let config = unsafe {
+-            sys::FcInitBringUptoDate();
+-            sys::FcConfigReference(null_mut())
++            fc!(FcInitBringUptoDate)();
++            fc!(FcConfigReference)(null_mut())
+         };
+-        Owned::new(config, sys::FcConfigDestroy).map(Self)
++        Owned::new(config, fc!(FcConfigDestroy)).map(Self)
+     }
+ }
+ 
+@@ -327,7 +334,7 @@
+ pub(crate) fn add_app_font_file(config: &Config, file: &CStr) -> bool {
+     // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+     // SAFETY: the configuration is live; FILE is NUL-terminated.
+-    unsafe { sys::FcConfigAppFontAddFile(config.0.get(), file.as_ptr().cast()) != 0 }
++    unsafe { fc!(FcConfigAppFontAddFile)(config.0.get(), file.as_ptr().cast()) != 0 }
+ }
+ 
+ /// The configuration's files, its configuration directories and its font
+@@ -339,21 +346,21 @@
+     // its end and then released; each string is copied before the next.
+     unsafe {
+         for list in [
+-            sys::FcConfigGetConfigFiles(null_mut()),
+-            sys::FcConfigGetConfigDirs(null_mut()),
+-            sys::FcConfigGetFontDirs(null_mut()),
++            fc!(FcConfigGetConfigFiles)(null_mut()),
++            fc!(FcConfigGetConfigDirs)(null_mut()),
++            fc!(FcConfigGetFontDirs)(null_mut()),
+         ] {
+             if list.is_null() {
+                 continue;
+             }
+             loop {
+-                let next = sys::FcStrListNext(list);
++                let next = fc!(FcStrListNext)(list);
+                 if next.is_null() {
+                     break;
+                 }
+                 inputs.push(CStr::from_ptr(next.cast()).to_string_lossy().into_owned());
+             }
+-            sys::FcStrListDone(list);
++            fc!(FcStrListDone)(list);
+         }
+     }
+     inputs
+diff -ruN a/crates/romacs-layout/src/bars.rs b/crates/romacs-layout/src/bars.rs
+--- a/crates/romacs-layout/src/bars.rs	2026-12-10 18:14:32
++++ b/crates/romacs-layout/src/bars.rs	2026-12-10 18:59:17
+@@ -9,6 +9,8 @@
+ 
+ /// SNAPSHOT's tab bar, pane headers and panes over its windows in FRAME.
+ pub(crate) fn paint_bars(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot, store: &mut Store) -> Result<(), String> {
++    // In cells, a terminal's, the bars are not painted: they need fonts.
++    if matches!(store.backend, Backend::Cells { .. }) { frame.panes = vec![]; return Ok(()); }
+     if snapshot.tab_bar.is_some() || snapshot.pane_headers.is_some() {
+         frame.glyphs.begin_bars();
+         if let Some(tab_bar) = &snapshot.tab_bar { paint_tab_bar(frame, tab_bar, snapshot.width as f32, store.resolver()?, &snapshot.no_font)?; }
+diff -ruN a/crates/romacs-layout/src/faces.rs b/crates/romacs-layout/src/faces.rs
+--- a/crates/romacs-layout/src/faces.rs	2026-12-10 18:14:32
++++ b/crates/romacs-layout/src/faces.rs	2026-12-10 18:59:17
+@@ -252,8 +252,10 @@
+ 
+ impl Realized {
+     /// FACE in character cells LINE tall and COL wide: its baseline at
+-    /// the row's bottom, no font, and no box that grows the row.
++    /// the row's bottom, no font, and no box, which a text terminal does
++    /// not draw (GNU's tty faces ignore `:box').
+     fn cell(face: &Face, fallback: Option<(&str, u32)>, (line, col): (f32, f32)) -> Realized {
++        let face = &Face { decor: romacs_layout_input::Decor { boxed: None, ..face.decor }, ..face.clone() };
+         Realized {
+             fallback: fallback.map(|(family, size)| (family.to_owned(), size)),
+             metrics: (line, line, col, col),
+@@ -396,10 +398,16 @@
+     /// font, and where RULES put its underline.
+     pub(crate) fn publish(&self, frame: &mut FrameGlyphBuffer, id: FaceId, rules: UnderlineRules) {
+         let face = &self.face;
+-        let Font { request, primary } = self.font();
+         let line = |line: Option<romacs_layout_input::Line>| line.map_or((0, None), |l| (l.style, l.color.map(color)));
+         let ((underline, underline_color), (strike, strike_color), (overline, overline_color)) =
+             (line(face.decor.underline), line(face.decor.strike), line(face.decor.overline));
++        // A face in character cells has no font: its colours, weight,
++        // slant and lines are all a terminal shows of it.
++        let Some(Font { request, primary }) = &self.font else {
++            frame.set_face_with_font(id, self.foreground, Some(self.background), &face.family, face.weight, face.italic, face.pixel_size,
++                underline, underline_color, strike, strike_color, overline, overline_color, false);
++            return;
++        };
+         frame.set_face_with_font(id, self.foreground, Some(self.background), &request.family, face.weight, face.italic, request.pixel_size,
+             underline, underline_color, strike, strike_color, overline, overline_color, false);
+         frame.fonts.entry(primary.id).or_insert_with(|| primary.clone());
+diff -ruN a/crates/romacs-layout/src/lib.rs b/crates/romacs-layout/src/lib.rs
+--- a/crates/romacs-layout/src/lib.rs	2026-12-10 18:14:32
++++ b/crates/romacs-layout/src/lib.rs	2026-12-10 18:59:17
+@@ -172,7 +172,6 @@
+             }
+             return Ok(end);
+         };
+-        self.resolver()?;
+         let before = self.check.then(|| frame.clone());
+         let end = self.kept(columns, |kept| window::append_window(snapshot, Some(frame), kept, origin, padding, cursor, window::Paint::Whole))?;
+         if let Some(mut whole) = before {
+@@ -207,6 +206,8 @@
+ struct Laid {
+     snapshot: FrameSnapshot,
+     cursor: Option<(u64, Color)>,
++    /// The width rule's key (`Columns::key`) its cells were laid out under.
++    columns: u64,
+     frame: FrameGlyphBuffer,
+     /// Where in FRAME its windows end and its bars begin.
+     bars: Bars,
+@@ -262,11 +263,18 @@
+     /// one only in which cursors are off (GNU's blink, `internal-show-cursor`)
+     /// is not laid out again: the last layout shows it, less those cursors.
+     pub fn layout_frame(&mut self, snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
+-        let reusable = self.last.as_ref().is_some_and(|last| last.cursor == cursor && last.snapshot.lays_out_like(snapshot));
++        self.layout_frame_in(snapshot, presentation, cursor, &romacs_layout_input::OneColumn)
++    }
++    /// `layout_frame`, a character in cells taking the COLUMNS given: an
++    /// engine in cells paints a terminal's frame by the width rule the
++    /// VM counts columns by.
++    pub fn layout_frame_in(&mut self, snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, columns: &dyn Columns) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
++        let cursor_and_columns = |last: &Laid| last.cursor == cursor && last.columns == columns.key();
++        let reusable = self.last.as_ref().is_some_and(|last| cursor_and_columns(last) && last.snapshot.lays_out_like(snapshot));
+         // A frame whose windows differ only in where point is, where point
+         // moves no glyph, is the last one's windows with their cursors
+         // placed anew and the bars painted again.
+-        let moved = !reusable && self.last.as_ref().is_some_and(|last| last.cursor == cursor && last.snapshot.windows_lay_out_like(snapshot, false)
++        let moved = !reusable && self.last.as_ref().is_some_and(|last| cursor_and_columns(last) && last.snapshot.windows_lay_out_like(snapshot, false)
+             && (last.snapshot.tab_bar.is_some(), last.snapshot.pane_headers.is_some())
+                 == (snapshot.tab_bar.is_some(), snapshot.pane_headers.is_some())
+             // A face table that grew moves the ids of the bands' faces,
+@@ -277,11 +285,11 @@
+             let bars = last.snapshot.tab_bar != snapshot.tab_bar || last.snapshot.pane_headers != snapshot.pane_headers;
+             // Bars alone changed: the windows' cursors and ends stay.
+             let points = !last.snapshot.windows_lay_out_like(snapshot, true);
+-            cursors_moved(snapshot, &mut last.frame, bars.then_some(&mut last.bars), cursor, points.then_some(&mut last.ends), &mut self.store)?;
++            cursors_moved(snapshot, &mut last.frame, bars.then_some(&mut last.bars), cursor, points.then_some(&mut last.ends), &mut self.store, columns)?;
+             // Only cursors moved: the same layout. Bars painted again: another.
+             if bars { last.frame.layout_identity = next_layout_identity(); }
+             if self.store.check {
+-                let (mut whole, _) = layout_frame_inner(snapshot, last.frame.presentation_id.get(), cursor, 0, &mut self.store)?;
++                let (mut whole, _) = layout_frame_inner(snapshot, last.frame.presentation_id.get(), cursor, 0, &mut self.store, columns)?;
+                 whole.0.layout_identity = last.frame.layout_identity;
+                 if whole.0 != last.frame { self.store.mismatch(&format!("a frame of moved cursors paints otherwise than a whole one: {}", differ(&whole.0, &last.frame))); }
+             }
+@@ -292,9 +300,9 @@
+                 last.snapshot.pane_headers.clone_from(&snapshot.pane_headers);
+             }
+         } else if !reusable {
+-            let ((mut frame, bars), ends) = layout_frame_inner(snapshot, presentation, cursor, 0, &mut self.store)?;
++            let ((mut frame, bars), ends) = layout_frame_inner(snapshot, presentation, cursor, 0, &mut self.store, columns)?;
+             frame.layout_identity = next_layout_identity();
+-            self.last = Some(Laid { snapshot: snapshot.clone(), cursor, frame, bars, ends });
++            self.last = Some(Laid { snapshot: snapshot.clone(), cursor, columns: columns.key(), frame, bars, ends });
+         }
+         let last = self.last.as_ref().expect("laid out above");
+         let mut frame = last.frame.clone();
+@@ -309,10 +317,14 @@
+     /// placed over the root frame, lowest first, and their windows' ends.
+     /// The root frame's layout never depends on them.
+     pub fn layout_children(&mut self, snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(Vec<FrameGlyphBuffer>, Vec<WindowEnd>), String> {
++        self.layout_children_in(snapshot, presentation, cursor, &romacs_layout_input::OneColumn)
++    }
++    /// `layout_children`, a character in cells taking the COLUMNS given.
++    pub fn layout_children_in(&mut self, snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, columns: &dyn Columns) -> Result<(Vec<FrameGlyphBuffer>, Vec<WindowEnd>), String> {
+         let mut frames = Vec::with_capacity(snapshot.children.len());
+         let mut ends = Vec::new();
+         for (z, child) in snapshot.children.iter().enumerate() {
+-            let (frame, child_ends) = layout_child(snapshot, child, presentation, z as i32, cursor, &mut self.store)?;
++            let (frame, child_ends) = layout_child(snapshot, child, presentation, z as i32, cursor, &mut self.store, columns)?;
+             frames.push(frame);
+             ends.extend(child_ends);
+         }
+@@ -446,7 +458,7 @@
+ /// before BARS), their cursors placed anew where a point moved (into
+ /// ENDS; none walks its window where none did), and its bars painted again
+ /// only when BARS is Some.
+-fn cursors_moved(snapshot: &FrameSnapshot, frame: &mut FrameGlyphBuffer, mut bars: Option<&mut Bars>, cursor: Option<(u64, Color)>, ends: Option<&mut Vec<WindowEnd>>, store: &mut Store) -> Result<(), String> {
++fn cursors_moved(snapshot: &FrameSnapshot, frame: &mut FrameGlyphBuffer, mut bars: Option<&mut Bars>, cursor: Option<(u64, Color)>, ends: Option<&mut Vec<WindowEnd>>, store: &mut Store, columns: &dyn Columns) -> Result<(), String> {
+     store.rules(snapshot.font_selection, &snapshot.font_alternatives, &snapshot.fontsets, &snapshot.no_font);
+     if let Some(bars) = bars.as_mut() { bars.undo(frame); }
+     if let Some(ends) = ends {
+@@ -456,7 +468,7 @@
+         for placed in &snapshot.windows {
+             let owns = |&(id, _): &(u64, Color)| placed.snapshot.mode_line.is_some() || id == placed.snapshot.id;
+             let cursor = cursor.filter(owns).map(|(id, color)| (id == placed.snapshot.id, color));
+-            ends.push(store.kept(&romacs_layout_input::OneColumn, |kept| window::append_window(&placed.snapshot, Some(frame), kept, (px::of(placed.x), px::of(placed.y)), ink::Room::default(), cursor, window::Paint::Cursor))?);
++            ends.push(store.kept(columns, |kept| window::append_window(&placed.snapshot, Some(frame), kept, (px::of(placed.x), px::of(placed.y)), ink::Room::default(), cursor, window::Paint::Cursor))?);
+         }
+         store.cache.finish();
+     }
+@@ -477,7 +489,7 @@
+ 
+ /// SNAPSHOT laid out with every cursor its windows own, on or off, its
+ /// windows' ink reaching into the PADDING round them no window owns.
+-fn layout_frame_inner(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
++fn layout_frame_inner(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store, columns: &dyn Columns) -> Result<((FrameGlyphBuffer, Bars), Vec<WindowEnd>), String> {
+     store.rules(snapshot.font_selection, &snapshot.font_alternatives, &snapshot.fontsets, &snapshot.no_font);
+     let first = snapshot.windows.first().ok_or("empty frame")?;
+     let mut frame = new_frame(snapshot.width, snapshot.height, presentation)?;
+@@ -494,7 +506,7 @@
+         let cursor = cursor.filter(owns).map(|(id, color)| (id == placed.snapshot.id, color));
+         let echo_face = (placed.snapshot.id == snapshot.chrome.minibuffer)
+             .then(|| frame.faces.keys().map(|id| id.get() + 1).max().unwrap_or(0));
+-        ends.push(store.window(&placed.snapshot, Some(&mut frame), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, &romacs_layout_input::OneColumn)?);
++        ends.push(store.window(&placed.snapshot, Some(&mut frame), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, columns)?);
+         if let (Some(ink), Some(face)) = (snapshot.chrome.busy_caption, echo_face.map(FaceId::new))
+             && frame.faces.contains_key(&face)
+         {
+@@ -611,7 +623,7 @@
+ /// CHILD of SNAPSHOT as a frame of its own: its windows inside its border,
+ /// on its background, placed over the root frame at stacking Z. A child
+ /// window has the cursor only when it is the selected window.
+-fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentation: u64, z: i32, cursor: Option<(u64, Color)>, store: &mut Store) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
++fn layout_child(snapshot: &FrameSnapshot, child: &ChildFrameSnapshot, presentation: u64, z: i32, cursor: Option<(u64, Color)>, store: &mut Store, columns: &dyn Columns) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
+     if child.id == 1 || child.windows.is_empty() { return Err("invalid child frame".into()); }
+     let frame_snapshot = FrameSnapshot {
+         font_selection: snapshot.font_selection, font_alternatives: snapshot.font_alternatives.clone(), fontsets: snapshot.fontsets.clone(),
+@@ -621,7 +633,7 @@
+     let cursor = cursor.filter(|(id, _)| child.windows.iter().any(|w| w.snapshot.id == *id))
+         .map(|(id, root)| (id, child.cursor_color.map(color).unwrap_or(root)));
+     let padding = if child.radius > 0 { child.border } else { 0 };
+-    let ((mut frame, _), ends) = layout_frame_inner(&frame_snapshot, presentation, cursor, padding, store)?;
++    let ((mut frame, _), ends) = layout_frame_inner(&frame_snapshot, presentation, cursor, padding, store, columns)?;
+     frame.background = color(child.background);
+     frame.background_alpha = child.background_alpha;
+     frame.border_width = child.border as f32;
+@@ -738,7 +750,7 @@
+ #[allow(clippy::too_many_arguments)]
+ fn paint_band(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, band: &TextSlice, face: FaceHandle, bounds: Rect,
+               (stretches, text_left): (&[romacs_layout_input::Stretch], f32),
+-              role: GlyphRowRole, (face_base, copy): (u32, u32), (metrics, glyphless): (&[Metrics], &Glyphless)) -> Result<(), String> {
++              role: GlyphRowRole, (face_base, copy): (u32, u32), (metrics, glyphless): (&[Metrics], &Glyphless), cells: Option<&dyn Columns>) -> Result<(), String> {
+     let default = face.0 as usize;
+     let background = color(snapshot.faces[default].background);
+     frame.add_background(bounds.x, bounds.y, bounds.width, bounds.height, background);
+@@ -759,7 +771,8 @@
+     use romacs_display_protocol::BoxVerticalEdges as Edges;
+     // The band's face fills its rest (display_mode_line), so a boxed band
+     // face's run goes on into the fill, whose end closes it.
+-    let fill_boxed = snapshot.faces[default].decor.boxed.is_some();
++    // In cells, a terminal's, no face has a box (`faces::Realized::cell').
++    let fill_boxed = cells.is_none() && snapshot.faces[default].decor.boxed.is_some();
+     let (mut x, mut box_open, mut boxed_top) = (0.0, false, false);
+     let first_glyph = frame.glyphs.len();
+     // The last glyph painted while a run stays open past it.
+@@ -772,7 +785,7 @@
+         while stretches.peek().is_some_and(|s| s.byte < byte) { stretches.next(); }
+         let stretch = stretches.next_if(|s| s.byte == byte);
+         // A stretch keeps its width in a box run (IT_APPLY_FACE_BOX).
+-        let step = box_step(&snapshot.faces, band, (default, index), byte, ch, stretch.is_none(), box_open, fill_boxed);
++        let step = if cells.is_some() { BoxStep::NONE } else { box_step(&snapshot.faces, band, (default, index), byte, ch, stretch.is_none(), box_open, fill_boxed) };
+         let opening = !box_open;
+         box_open = step.open;
+         if let Some(stretch) = stretch {
+@@ -795,7 +808,11 @@
+             x += advance;
+             continue;
+         }
+-        let advance = advance(frame, id, ch, cell);
++        let advance = match cells {
++            // A character beyond ASCII takes the columns the width rule gives it.
++            Some(columns) if !ch.is_ascii() && !is_icon(ch) => px::of(columns.columns(ch)) * cell,
++            _ => advance(frame, id, ch, cell),
++        };
+         if x < bounds.width {
+             if step.lead > 0.0 {
+                 frame.add_stretch(bounds.x + x, bounds.y, step.lead, height, background, id, false);
+diff -ruN a/crates/romacs-layout/src/whole.rs b/crates/romacs-layout/src/whole.rs
+--- a/crates/romacs-layout/src/whole.rs	2026-12-10 18:14:32
++++ b/crates/romacs-layout/src/whole.rs	2026-12-10 18:59:21
+@@ -576,13 +576,13 @@
+         copy += 1;
+         let bounds = Rect::new(band_x, window_top, band_width, header_height);
+         let stretches = (&snapshot.band_stretches.header_line[..], left as f32);
+-        paint_band(frame, snapshot, band, snapshot.header_line_face, bounds, stretches, GlyphRowRole::HeaderLine, (face_base, copy), (&metrics, &glyphless))?;
++        paint_band(frame, snapshot, band, snapshot.header_line_face, bounds, stretches, GlyphRowRole::HeaderLine, (face_base, copy), (&metrics, &glyphless), None)?;
+     }
+     if let Some(band) = &snapshot.mode_line {
+         copy += 1;
+         let bounds = Rect::new(band_x, oy + body_height, band_width, snapshot.height as f32 - header_height - body_height);
+         let stretches = (&snapshot.band_stretches.mode_line[..], left as f32);
+-        paint_band(frame, snapshot, band, snapshot.mode_line_face, bounds, stretches, GlyphRowRole::ModeLine, (face_base, copy), (&metrics, &glyphless))?;
++        paint_band(frame, snapshot, band, snapshot.mode_line_face, bounds, stretches, GlyphRowRole::ModeLine, (face_base, copy), (&metrics, &glyphless), None)?;
+     }
+     Ok(WindowEnd { id: snapshot.id, end: end_byte, visible_end, body_height, rows, origin_y: oy, point: place })
+ }
+diff -ruN a/crates/romacs-layout/src/window.rs b/crates/romacs-layout/src/window.rs
+--- a/crates/romacs-layout/src/window.rs	2026-12-10 18:14:32
++++ b/crates/romacs-layout/src/window.rs	2026-12-10 18:59:17
+@@ -381,6 +381,7 @@
+     // Each band's faces are the next table after the window's, so the
+     // next window's faces start after them. The header and mode lines
+     // span the whole window, margins and fringes included.
++    let cells = match &*kept.fonts { faces::Fonts::Cells { columns, .. } => Some(*columns), faces::Fonts::Resolver(_) => None };
+     let (left, right) = snapshot.chrome.insets();
+     let (band_x, band_width) = (ox - px::of(left), px::of(left + snapshot.width + right));
+     let mut copy = 0;
+@@ -388,13 +389,13 @@
+         copy += 1;
+         let bounds = Rect::new(band_x, window_top, band_width, header_height);
+         let stretches = (&snapshot.band_stretches.header_line[..], px::of(left));
+-        crate::paint_band(frame, snapshot, band, snapshot.header_line_face, bounds, stretches, GlyphRowRole::HeaderLine, (face_base, copy), (&metrics, &glyphless))?;
++        crate::paint_band(frame, snapshot, band, snapshot.header_line_face, bounds, stretches, GlyphRowRole::HeaderLine, (face_base, copy), (&metrics, &glyphless), cells)?;
+     }
+     if let Some(band) = &snapshot.mode_line {
+         copy += 1;
+         let bounds = Rect::new(band_x, oy + body_height, band_width, px::of(snapshot.height) - header_height - body_height);
+         let stretches = (&snapshot.band_stretches.mode_line[..], px::of(left));
+-        crate::paint_band(frame, snapshot, band, snapshot.mode_line_face, bounds, stretches, GlyphRowRole::ModeLine, (face_base, copy), (&metrics, &glyphless))?;
++        crate::paint_band(frame, snapshot, band, snapshot.mode_line_face, bounds, stretches, GlyphRowRole::ModeLine, (face_base, copy), (&metrics, &glyphless), cells)?;
+     }
+     Ok(view.end)
+ }
+diff -ruN a/crates/romacs-vm/src/host_input.rs b/crates/romacs-vm/src/host_input.rs
+--- a/crates/romacs-vm/src/host_input.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/host_input.rs	2026-12-10 19:14:53
+@@ -45,6 +45,11 @@
+     pub submission: &'a mut Option<romacs_display_protocol::submission::SubmissionReceipt>,
+     /// The text animations drawn over this frame (`Vm::text_animations').
+     pub text_animations: Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>,
++    /// The selected window's buffer's width rule, which a host painting in
++    /// character cells (a terminal) counts a character's columns by, as
++    /// the VM's own motion and measuring do. Read it within `redisplay`:
++    /// it names the VM's tables.
++    pub columns: crate::WidthRule,
+ }
+ 
+ /// What the host answers a read with.
+@@ -657,7 +662,8 @@
+     let typing = vm.typing_picture(&frame);
+     let input = vm.typing_awaits_frame();
+     let mut submission = None;
+-    let painted = HostFrame { frame, selected, minibuffer, snapshot, text_animations, typing, input, submission: &mut submission };
++    let columns = vm.selected_width_rule()?;
++    let painted = HostFrame { frame, selected, minibuffer, snapshot, text_animations, typing, input, submission: &mut submission, columns };
+     let ends = submit(vm, painted)?;
+     match &submission { Some(receipt) => vm.typing_submitted(receipt), None => vm.typing_unchanged() }
+     hand_typing(vm);
+diff -ruN a/crates/romacs-vm/src/lib.rs b/crates/romacs-vm/src/lib.rs
+--- a/crates/romacs-vm/src/lib.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/lib.rs	2026-12-10 19:00:19
+@@ -38,6 +38,7 @@
+ mod char_table;
+ mod graphics;
+ mod width_rule;
++pub use width_rule::WidthRule;
+ mod map_keymap;
+ mod where_is;
+ #[cfg(test)]
+@@ -72,6 +73,8 @@
+ mod layout_view;
+ mod display_host;
+ mod session_host;
++mod text_terminal;
++pub use text_terminal::TextTerminal;
+ mod ui;
+ mod terminal;
+ mod browser_host;
+diff -ruN a/crates/romacs-vm/src/prims/frame.rs b/crates/romacs-vm/src/prims/frame.rs
+--- a/crates/romacs-vm/src/prims/frame.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/prims/frame.rs	2026-12-10 19:00:19
+@@ -49,17 +49,20 @@
+     cx.windows().set_terminal_params(terminal, params)?;
+     Ok(Value::NIL)
+ }}
+-// term.c:2284-2311: VM2's terminals are never text terminals
+-// (decode_tty_terminal is NULL for them), so no tty colours.
++// term.c:2284-2311: a terminal is a text terminal only where its host
++// attached one (`Vm::set_text_terminal'), its colours that terminal's;
++// decode_tty_terminal is NULL for every other.
+ defsubr! { name = "tty-display-color-p", gnu = "term.c:2284", effect = Reads,
+ fn tty_display_color_p(cx; optional terminal: Value) {
+     cx.windows().terminal_params(terminal)?;
+-    Ok(Value::NIL)
++    let colors = cx.vm_mut().text_terminal().map_or(0, |tty| tty.color_cells);
++    Ok(if colors > 0 { Value::TRUE } else { Value::NIL })
+ }}
+ defsubr! { name = "tty-display-color-cells", gnu = "term.c:2299", effect = Reads,
+ fn tty_display_color_cells(cx; optional terminal: Value) {
+     cx.windows().terminal_params(terminal)?;
+-    Ok(Value::integer(0).unwrap())
++    let colors = cx.vm_mut().text_terminal().map_or(0, |tty| tty.color_cells);
++    Ok(Value::integer(colors).unwrap())
+ }}
+ defsubr! { name = "last-nonminibuffer-frame", gnu = "frame.c:2467", effect = Reads,
+ fn last_nonminibuffer_frame(cx) { cx.windows().last_nonminibuffer_frame() }}
+@@ -844,18 +847,18 @@
+     let (name, _) = cx.windows().terminal_name(terminal)?;
+     Ok(cx.string(&name))
+ }}
+-// term.c:2452-2625: decode_tty_terminal is NULL for every VM2 terminal,
+-// so none has a tty type, none is the controlling tty and none
+-// suspends or resumes.
++// term.c:2452-2625: decode_tty_terminal is NULL for every VM2 terminal
++// but the text terminal a host attached, which is the controlling tty
++// and has a type; none suspends or resumes.
+ defsubr! { name = "controlling-tty-p", gnu = "term.c:2465", effect = Reads,
+ fn controlling_tty_p(cx; optional terminal: Value) {
+     cx.windows().terminal_params(terminal)?;
+-    Ok(Value::NIL)
++    Ok(if cx.vm_mut().text_terminal().is_some() { Value::TRUE } else { Value::NIL })
+ }}
+ defsubr! { name = "tty-type", gnu = "term.c:2452", effect = Reads,
+ fn tty_type(cx; optional terminal: Value) {
+     cx.windows().terminal_params(terminal)?;
+-    Ok(Value::NIL)
++    Ok(match cx.vm_mut().text_terminal() { Some(tty) => cx.string(&tty.tty_type), None => Value::NIL })
+ }}
+ defsubr! { name = "suspend-tty", gnu = "term.c:2534", effect = Global,
+ fn suspend_tty(cx; optional tty: Value) {
+diff -ruN a/crates/romacs-vm/src/text_terminal.rs b/crates/romacs-vm/src/text_terminal.rs
+--- a/crates/romacs-vm/src/text_terminal.rs	1969-12-31 16:00:00
++++ b/crates/romacs-vm/src/text_terminal.rs	2026-12-10 19:00:19
+@@ -0,0 +1,26 @@
++//! The text terminal a host shows the initial frame on: GNU's tty display
++//! (term.c `struct tty_display_info`), its type and colours, which the
++//! tty primitives (prims/frame.rs) report. A VM with none attached is
++//! batch's or a window system's: no terminal of it is a text terminal.
++
++/// What a terminal host says of the terminal it writes to.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct TextTerminal {
++    /// Its type, `$TERM` (term.c `tty->type`).
++    pub tty_type: String,
++    /// The colours it shows: 16777216 for direct colour, 256, 8, or 0
++    /// for none (`TN_max_colors`).
++    pub color_cells: i64,
++}
++
++impl crate::Vm {
++    /// Attach (Some) or detach (None) the text terminal the initial frame
++    /// is shown on.
++    pub fn set_text_terminal(&mut self, terminal: Option<TextTerminal>) {
++        self.ui_set(terminal, |ui| &mut ui.text_terminal);
++    }
++    /// The text terminal attached, if any.
++    pub(crate) fn text_terminal(&self) -> Option<TextTerminal> {
++        self.ui_ref(|ui| ui.text_terminal.clone()).flatten()
++    }
++}
+diff -ruN a/crates/romacs-vm/src/ui.rs b/crates/romacs-vm/src/ui.rs
+--- a/crates/romacs-vm/src/ui.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/ui.rs	2026-12-10 19:00:19
+@@ -34,6 +34,8 @@
+     pub(crate) host_input: Option<Box<dyn HostInput>>,
+     /// A host wait in progress, its host moved out of `host_input`.
+     pub(crate) host_wait: Option<HostWait>,
++    /// The text terminal the initial frame shows on (text_terminal.rs).
++    pub(crate) text_terminal: Option<crate::TextTerminal>,
+ }
+ 
+ impl Ui {
+@@ -41,7 +43,7 @@
+     fn is_empty(&self) -> bool {
+         self.layout_host.is_none() && self.session_host.is_none() && self.display.is_none() && self.terminal_host.is_none()
+             && self.browser.is_none()
+-            && self.host_input.is_none() && self.host_wait.is_none()
++            && self.host_input.is_none() && self.host_wait.is_none() && self.text_terminal.is_none()
+     }
+ }
+ 
+diff -ruN a/crates/romacs-vm/src/width_rule.rs b/crates/romacs-vm/src/width_rule.rs
+--- a/crates/romacs-vm/src/width_rule.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/width_rule.rs	2026-12-10 19:14:53
+@@ -11,8 +11,10 @@
+ use crate::data::Object;
+ use crate::{Result, Value, Vm};
+ 
++/// Public for a host that lays out in cells (`HostFrame::columns`): it
++/// reads the rule only through `romacs_layout_input::Columns`.
+ #[derive(Clone)]
+-pub(crate) struct WidthRule {
++pub struct WidthRule {
+     /// SANE_TAB_WIDTH.
+     pub(crate) tab: usize,
+     /// `char-width-table', then its parents: a table without a parent,
+@@ -67,6 +69,16 @@
+         let read = |vm: &mut Vm, k: Known| { let slot = vm.known_slot(k); vm.variable_value(slot) };
+         let (tab, ctl_arrow, table) = (read(self, Known::TabWidth)?, read(self, Known::CtlArrow)?, read(self, Known::CharWidthTable)?);
+         Ok(self.rule_of(tab, ctl_arrow, table))
++    }
++    /// The selected window's buffer's width rule: what a host laying the
++    /// frame out in cells counts a character's columns by.
++    ///
++    /// # Errors
++    /// When the selected window or its buffer's variables cannot be read.
++    pub fn selected_width_rule(&mut self) -> Result<WidthRule> {
++        let window = self.selected_window_value()?;
++        let buffer = self.window(window)?.buffer;
++        self.buffer_width_rule(buffer)
+     }
+     /// BUFFER's width rule, its own `tab-width' and `ctl-arrow'.
+     pub(crate) fn buffer_width_rule(&mut self, buffer: Value) -> Result<WidthRule> {

@@ -1,6 +1,7 @@
 //! neomacs: a terminal Emacs over the romacs Emacs Lisp VM.
 //!
-//! Only GNU's `emacs --batch ARGS...` exists so far: a VM booted from
+//! `neomacs [ARGS...]` edits in the terminal it runs in (tty/): GNU's
+//! `emacs -nw`. `neomacs --batch ARGS...` is GNU's batch session: a VM booted from
 //! source through romacs's batch loadup chain
 //! (`lisp/session/romacs-loadup-bootstrap.el`), then startup.el's
 //! `command-line-1` over ARGS (`--eval`, `-l`, `-f`, `-L`, ...) and
@@ -9,6 +10,7 @@
 //! Modelled on romacs-vm-gui's batch.rs, without its world images.
 
 mod load_path;
+mod tty;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,7 +23,6 @@ static ALLOCATOR: romacs_vm::world::arena::Arena = romacs_vm::world::arena::Aren
 /// The evaluator's stack, romacs-vm-gui's: deep Lisp recursion runs on it.
 const EVALUATOR_STACK_SIZE: usize = 64 * 1024 * 1024;
 
-const USAGE: &str = "usage: neomacs --batch [-Q] [ARGS...]";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
@@ -37,8 +38,7 @@ fn main() -> ExitCode {
         }
         args.next();
     }
-    eprintln!("neomacs: only batch mode exists yet\n{USAGE}");
-    ExitCode::from(2)
+    tty::run(args.collect())
 }
 
 fn finish(result: Result<(), String>) -> ExitCode {
@@ -76,7 +76,9 @@ fn batch(args: Vec<String>, quick: bool) -> Result<(), String> {
 }
 
 fn run(args: &[String], quick: bool) -> Result<(), String> {
-    let mut vm = boot()?;
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(80, 25, 1, 1)?;
+    boot(&mut vm)?;
     vm.set_session_host(Some(Box::new(|code| {
         use std::io::Write;
         let _ = std::io::stdout().flush();
@@ -88,20 +90,20 @@ fn run(args: &[String], quick: bool) -> Result<(), String> {
     Err("kill-emacs returned".into())
 }
 
-/// A VM through the batch loadup chain, from source: GNU batch's initial
-/// terminal frame of 80 by 25 one-pixel characters, `noninteractive', the
-/// VM's Lisp prelude, then the bootstrap file, which ends by taking the
-/// batch session's startup steps (`romacs-batch-startup').
-fn boot() -> Result<Vm, String> {
+/// VM through the batch loadup chain, from source, on the frame geometry
+/// its caller set (GNU batch's initial terminal frame is 80 by 25
+/// one-pixel characters): `noninteractive', the VM's Lisp prelude, then
+/// the bootstrap file, which ends by taking the batch session's startup
+/// steps (`romacs-batch-startup'). An interactive session leaves batch
+/// after it (tty/session.el).
+fn boot(vm: &mut Vm) -> Result<(), String> {
     let lisp = lisp_dir()?;
-    let mut vm = Vm::new();
-    vm.set_frame_geometry(80, 25, 1, 1)?;
     vm.set_load_path(&load_path::batch_load_path(&lisp)?)?;
     vm.eval_source("(setq noninteractive t)")?;
     vm.install_lisp_prelude()?;
     let bootstrap = lisp.join("session/romacs-loadup-bootstrap.el");
     vm.eval_source(&format!("(load {} nil t t)", lisp_string(&bootstrap.to_string_lossy())))?;
-    Ok(vm)
+    Ok(())
 }
 
 /// The runtime tree's `lisp/`, canonical: the VM finds the tree (its build

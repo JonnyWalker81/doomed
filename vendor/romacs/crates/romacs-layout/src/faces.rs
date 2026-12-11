@@ -252,8 +252,10 @@ fn realize(face: &Face, fallback: Option<(&str, u32)>, resolver: &mut FontResolv
 
 impl Realized {
     /// FACE in character cells LINE tall and COL wide: its baseline at
-    /// the row's bottom, no font, and no box that grows the row.
+    /// the row's bottom, no font, and no box, which a text terminal does
+    /// not draw (GNU's tty faces ignore `:box').
     fn cell(face: &Face, fallback: Option<(&str, u32)>, (line, col): (f32, f32)) -> Realized {
+        let face = &Face { decor: romacs_layout_input::Decor { boxed: None, ..face.decor }, ..face.clone() };
         Realized {
             fallback: fallback.map(|(family, size)| (family.to_owned(), size)),
             metrics: (line, line, col, col),
@@ -396,10 +398,16 @@ impl Realized {
     /// font, and where RULES put its underline.
     pub(crate) fn publish(&self, frame: &mut FrameGlyphBuffer, id: FaceId, rules: UnderlineRules) {
         let face = &self.face;
-        let Font { request, primary } = self.font();
         let line = |line: Option<romacs_layout_input::Line>| line.map_or((0, None), |l| (l.style, l.color.map(color)));
         let ((underline, underline_color), (strike, strike_color), (overline, overline_color)) =
             (line(face.decor.underline), line(face.decor.strike), line(face.decor.overline));
+        // A face in character cells has no font: its colours, weight,
+        // slant and lines are all a terminal shows of it.
+        let Some(Font { request, primary }) = &self.font else {
+            frame.set_face_with_font(id, self.foreground, Some(self.background), &face.family, face.weight, face.italic, face.pixel_size,
+                underline, underline_color, strike, strike_color, overline, overline_color, false);
+            return;
+        };
         frame.set_face_with_font(id, self.foreground, Some(self.background), &request.family, face.weight, face.italic, request.pixel_size,
             underline, underline_color, strike, strike_color, overline, overline_color, false);
         frame.fonts.entry(primary.id).or_insert_with(|| primary.clone());

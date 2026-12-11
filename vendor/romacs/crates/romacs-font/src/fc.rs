@@ -15,6 +15,13 @@
 //! owner per handle, each call beside why it is sound.
 
 use fontconfig_sys as sys;
+
+/// Fontconfig's function NAME: linked, or on macOS, which ships no
+/// Fontconfig, from the library opened at its first use.
+#[cfg(not(target_os = "macos"))]
+macro_rules! fc { ($name:ident) => { sys::$name }; }
+#[cfg(target_os = "macos")]
+macro_rules! fc { ($name:ident) => { *sys::statics::LIB.$name }; }
 use std::ffi::{CStr, c_int};
 use std::marker::PhantomData;
 use std::ptr::{NonNull, null_mut};
@@ -51,7 +58,7 @@ impl Pattern {
     pub fn new() -> Option<Self> {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: FcPatternCreate takes nothing; a null result is refused.
-        Owned::new(unsafe { sys::FcPatternCreate() }, sys::FcPatternDestroy).map(Self)
+        Owned::new(unsafe { fc!(FcPatternCreate)() }, fc!(FcPatternDestroy)).map(Self)
     }
 
     /// Add VALUE under KEY; false when Fontconfig refuses.
@@ -59,21 +66,21 @@ impl Pattern {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the pattern is live; KEY and VALUE are NUL-terminated,
         // and Fontconfig copies VALUE.
-        unsafe { sys::FcPatternAddString(self.0.get(), key.as_ptr(), value.as_ptr().cast()) != 0 }
+        unsafe { fc!(FcPatternAddString)(self.0.get(), key.as_ptr(), value.as_ptr().cast()) != 0 }
     }
 
     pub fn add_charset(&mut self, key: &CStr, charset: &CharSet) -> bool {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: both are live and KEY is NUL-terminated; Fontconfig takes
         // its own reference to the charset.
-        unsafe { sys::FcPatternAddCharSet(self.0.get(), key.as_ptr(), charset.0.get()) != 0 }
+        unsafe { fc!(FcPatternAddCharSet)(self.0.get(), key.as_ptr(), charset.0.get()) != 0 }
     }
 
     pub fn add_langset(&mut self, key: &CStr, langs: &LangSet) -> bool {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: both are live and KEY is NUL-terminated; Fontconfig copies
         // the language set.
-        unsafe { sys::FcPatternAddLangSet(self.0.get(), key.as_ptr(), langs.0.get()) != 0 }
+        unsafe { fc!(FcPatternAddLangSet)(self.0.get(), key.as_ptr(), langs.0.get()) != 0 }
     }
 
     /// Apply CONFIG's match rules, then the defaults, as a pattern is
@@ -82,8 +89,8 @@ impl Pattern {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the pattern and the configuration are live.
         unsafe {
-            sys::FcConfigSubstitute(config.0.get(), self.0.get(), sys::FcMatchPattern);
-            sys::FcDefaultSubstitute(self.0.get());
+            fc!(FcConfigSubstitute)(config.0.get(), self.0.get(), sys::FcMatchPattern);
+            fc!(FcDefaultSubstitute)(self.0.get());
         }
     }
 }
@@ -94,13 +101,13 @@ impl CharSet {
     pub fn new() -> Option<Self> {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: FcCharSetCreate takes nothing; a null result is refused.
-        Owned::new(unsafe { sys::FcCharSetCreate() }, sys::FcCharSetDestroy).map(Self)
+        Owned::new(unsafe { fc!(FcCharSetCreate)() }, fc!(FcCharSetDestroy)).map(Self)
     }
 
     pub fn add(&mut self, ch: u32) -> bool {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the charset is live.
-        unsafe { sys::FcCharSetAddChar(self.0.get(), ch) != 0 }
+        unsafe { fc!(FcCharSetAddChar)(self.0.get(), ch) != 0 }
     }
 }
 
@@ -110,13 +117,13 @@ impl LangSet {
     pub fn new() -> Option<Self> {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: FcLangSetCreate takes nothing; a null result is refused.
-        Owned::new(unsafe { sys::FcLangSetCreate() }, sys::FcLangSetDestroy).map(Self)
+        Owned::new(unsafe { fc!(FcLangSetCreate)() }, fc!(FcLangSetDestroy)).map(Self)
     }
 
     pub fn add(&mut self, lang: &CStr) -> bool {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the set is live and LANG NUL-terminated; Fontconfig copies it.
-        unsafe { sys::FcLangSetAdd(self.0.get(), lang.as_ptr().cast()) != 0 }
+        unsafe { fc!(FcLangSetAdd)(self.0.get(), lang.as_ptr().cast()) != 0 }
     }
 }
 
@@ -127,12 +134,12 @@ impl ObjectSet {
     pub fn of(keys: &[&CStr]) -> Option<Self> {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: FcObjectSetCreate takes nothing; a null result is refused.
-        let set = Owned::new(unsafe { sys::FcObjectSetCreate() }, sys::FcObjectSetDestroy)?;
+        let set = Owned::new(unsafe { fc!(FcObjectSetCreate)() }, fc!(FcObjectSetDestroy))?;
         for key in keys {
             // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
             // SAFETY: the set is live and KEY NUL-terminated; Fontconfig
             // copies the name.
-            if unsafe { sys::FcObjectSetAdd(set.get(), key.as_ptr()) } == 0 {
+            if unsafe { fc!(FcObjectSetAdd)(set.get(), key.as_ptr()) } == 0 {
                 return None;
             }
         }
@@ -148,8 +155,8 @@ impl FontSet {
     pub fn list(config: &Config, pattern: &Pattern, objects: &ObjectSet) -> Option<Self> {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: all three are live.
-        let set = unsafe { sys::FcFontList(config.0.get(), pattern.0.get(), objects.0.get()) };
-        Owned::new(set, sys::FcFontSetDestroy).map(Self)
+        let set = unsafe { fc!(FcFontList)(config.0.get(), pattern.0.get(), objects.0.get()) };
+        Owned::new(set, fc!(FcFontSetDestroy)).map(Self)
     }
 
     /// `FcFontSort` without trimming: every face of CONFIG, in its
@@ -159,8 +166,8 @@ impl FontSet {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the configuration and pattern are live, `result` a live
         // local, and the null charset pointer asks for no coverage union.
-        let set = unsafe { sys::FcFontSort(config.0.get(), pattern.0.get(), 0, null_mut(), &mut result) };
-        Owned::new(set, sys::FcFontSetDestroy).map(Self)
+        let set = unsafe { fc!(FcFontSort)(config.0.get(), pattern.0.get(), 0, null_mut(), &mut result) };
+        Owned::new(set, fc!(FcFontSetDestroy)).map(Self)
     }
 
     pub fn patterns(&self) -> impl Iterator<Item = PatternRef<'_>> {
@@ -194,7 +201,7 @@ fn pattern_slice<'a>(set: *mut sys::FcFontSet) -> &'a [*mut sys::FcPattern] {
 fn config_set(config: &Config, which: sys::FcSetName) -> &[*mut sys::FcPattern] {
     // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
     // SAFETY: the configuration is live and owns the set.
-    let set = unsafe { sys::FcConfigGetFonts(config.0.get(), which) };
+    let set = unsafe { fc!(FcConfigGetFonts)(config.0.get(), which) };
     if set.is_null() { &[] } else { pattern_slice(set) }
 }
 
@@ -235,7 +242,7 @@ impl PatternRef<'_> {
         // SAFETY: the pattern is live while its set is; Fontconfig points
         // VALUE into the pattern's own storage, which is copied out at once.
         let text = unsafe {
-            if sys::FcPatternGetString(self.ptr.as_ptr(), key.as_ptr(), n, &mut value)
+            if fc!(FcPatternGetString)(self.ptr.as_ptr(), key.as_ptr(), n, &mut value)
                 != sys::FcResultMatch
                 || value.is_null()
             {
@@ -259,7 +266,7 @@ impl PatternRef<'_> {
         let mut value = 0;
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the pattern is live; `value` is a live local.
-        let found = unsafe { sys::FcPatternGetInteger(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
+        let found = unsafe { fc!(FcPatternGetInteger)(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
         (found == sys::FcResultMatch).then_some(value)
     }
 
@@ -267,7 +274,7 @@ impl PatternRef<'_> {
         let mut value = 0;
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the pattern is live; `value` is a live local.
-        let found = unsafe { sys::FcPatternGetBool(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
+        let found = unsafe { fc!(FcPatternGetBool)(self.ptr.as_ptr(), key.as_ptr(), 0, &mut value) };
         (found == sys::FcResultMatch).then_some(value != 0)
     }
 
@@ -278,10 +285,10 @@ impl PatternRef<'_> {
         // SAFETY: the pattern is live; the charset it yields is the
         // pattern's own and is only read while the pattern lives.
         unsafe {
-            sys::FcPatternGetCharSet(self.ptr.as_ptr(), fontconfig::FC_CHARSET.as_ptr(), 0, &mut charset)
+            fc!(FcPatternGetCharSet)(self.ptr.as_ptr(), fontconfig::FC_CHARSET.as_ptr(), 0, &mut charset)
                 == sys::FcResultMatch
                 && !charset.is_null()
-                && sys::FcCharSetHasChar(charset, u32::from(ch)) != 0
+                && fc!(FcCharSetHasChar)(charset, u32::from(ch)) != 0
         }
     }
 }
@@ -308,10 +315,10 @@ impl Config {
         // null config references the current one, which this owner releases
         // once.
         let config = unsafe {
-            sys::FcInitBringUptoDate();
-            sys::FcConfigReference(null_mut())
+            fc!(FcInitBringUptoDate)();
+            fc!(FcConfigReference)(null_mut())
         };
-        Owned::new(config, sys::FcConfigDestroy).map(Self)
+        Owned::new(config, fc!(FcConfigDestroy)).map(Self)
     }
 }
 
@@ -327,7 +334,7 @@ impl Eq for Config {}
 pub(crate) fn add_app_font_file(config: &Config, file: &CStr) -> bool {
     // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
     // SAFETY: the configuration is live; FILE is NUL-terminated.
-    unsafe { sys::FcConfigAppFontAddFile(config.0.get(), file.as_ptr().cast()) != 0 }
+    unsafe { fc!(FcConfigAppFontAddFile)(config.0.get(), file.as_ptr().cast()) != 0 }
 }
 
 /// The configuration's files, its configuration directories and its font
@@ -339,21 +346,21 @@ pub(crate) fn configuration_inputs() -> Vec<String> {
     // its end and then released; each string is copied before the next.
     unsafe {
         for list in [
-            sys::FcConfigGetConfigFiles(null_mut()),
-            sys::FcConfigGetConfigDirs(null_mut()),
-            sys::FcConfigGetFontDirs(null_mut()),
+            fc!(FcConfigGetConfigFiles)(null_mut()),
+            fc!(FcConfigGetConfigDirs)(null_mut()),
+            fc!(FcConfigGetFontDirs)(null_mut()),
         ] {
             if list.is_null() {
                 continue;
             }
             loop {
-                let next = sys::FcStrListNext(list);
+                let next = fc!(FcStrListNext)(list);
                 if next.is_null() {
                     break;
                 }
                 inputs.push(CStr::from_ptr(next.cast()).to_string_lossy().into_owned());
             }
-            sys::FcStrListDone(list);
+            fc!(FcStrListDone)(list);
         }
     }
     inputs

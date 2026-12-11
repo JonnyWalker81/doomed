@@ -381,6 +381,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut frame: Option<&mut Fr
     // Each band's faces are the next table after the window's, so the
     // next window's faces start after them. The header and mode lines
     // span the whole window, margins and fringes included.
+    let cells = match &*kept.fonts { faces::Fonts::Cells { columns, .. } => Some(*columns), faces::Fonts::Resolver(_) => None };
     let (left, right) = snapshot.chrome.insets();
     let (band_x, band_width) = (ox - px::of(left), px::of(left + snapshot.width + right));
     let mut copy = 0;
@@ -388,13 +389,13 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut frame: Option<&mut Fr
         copy += 1;
         let bounds = Rect::new(band_x, window_top, band_width, header_height);
         let stretches = (&snapshot.band_stretches.header_line[..], px::of(left));
-        crate::paint_band(frame, snapshot, band, snapshot.header_line_face, bounds, stretches, GlyphRowRole::HeaderLine, (face_base, copy), (&metrics, &glyphless))?;
+        crate::paint_band(frame, snapshot, band, snapshot.header_line_face, bounds, stretches, GlyphRowRole::HeaderLine, (face_base, copy), (&metrics, &glyphless), cells)?;
     }
     if let Some(band) = &snapshot.mode_line {
         copy += 1;
         let bounds = Rect::new(band_x, oy + body_height, band_width, px::of(snapshot.height) - header_height - body_height);
         let stretches = (&snapshot.band_stretches.mode_line[..], px::of(left));
-        crate::paint_band(frame, snapshot, band, snapshot.mode_line_face, bounds, stretches, GlyphRowRole::ModeLine, (face_base, copy), (&metrics, &glyphless))?;
+        crate::paint_band(frame, snapshot, band, snapshot.mode_line_face, bounds, stretches, GlyphRowRole::ModeLine, (face_base, copy), (&metrics, &glyphless), cells)?;
     }
     Ok(view.end)
 }

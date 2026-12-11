@@ -49,17 +49,20 @@ fn set_terminal_parameter(cx, terminal: Value, parameter: Value, value: Value) {
     cx.windows().set_terminal_params(terminal, params)?;
     Ok(Value::NIL)
 }}
-// term.c:2284-2311: VM2's terminals are never text terminals
-// (decode_tty_terminal is NULL for them), so no tty colours.
+// term.c:2284-2311: a terminal is a text terminal only where its host
+// attached one (`Vm::set_text_terminal'), its colours that terminal's;
+// decode_tty_terminal is NULL for every other.
 defsubr! { name = "tty-display-color-p", gnu = "term.c:2284", effect = Reads,
 fn tty_display_color_p(cx; optional terminal: Value) {
     cx.windows().terminal_params(terminal)?;
-    Ok(Value::NIL)
+    let colors = cx.vm_mut().text_terminal().map_or(0, |tty| tty.color_cells);
+    Ok(if colors > 0 { Value::TRUE } else { Value::NIL })
 }}
 defsubr! { name = "tty-display-color-cells", gnu = "term.c:2299", effect = Reads,
 fn tty_display_color_cells(cx; optional terminal: Value) {
     cx.windows().terminal_params(terminal)?;
-    Ok(Value::integer(0).unwrap())
+    let colors = cx.vm_mut().text_terminal().map_or(0, |tty| tty.color_cells);
+    Ok(Value::integer(colors).unwrap())
 }}
 defsubr! { name = "last-nonminibuffer-frame", gnu = "frame.c:2467", effect = Reads,
 fn last_nonminibuffer_frame(cx) { cx.windows().last_nonminibuffer_frame() }}
@@ -844,18 +847,18 @@ fn terminal_name(cx; optional terminal: Value) {
     let (name, _) = cx.windows().terminal_name(terminal)?;
     Ok(cx.string(&name))
 }}
-// term.c:2452-2625: decode_tty_terminal is NULL for every VM2 terminal,
-// so none has a tty type, none is the controlling tty and none
-// suspends or resumes.
+// term.c:2452-2625: decode_tty_terminal is NULL for every VM2 terminal
+// but the text terminal a host attached, which is the controlling tty
+// and has a type; none suspends or resumes.
 defsubr! { name = "controlling-tty-p", gnu = "term.c:2465", effect = Reads,
 fn controlling_tty_p(cx; optional terminal: Value) {
     cx.windows().terminal_params(terminal)?;
-    Ok(Value::NIL)
+    Ok(if cx.vm_mut().text_terminal().is_some() { Value::TRUE } else { Value::NIL })
 }}
 defsubr! { name = "tty-type", gnu = "term.c:2452", effect = Reads,
 fn tty_type(cx; optional terminal: Value) {
     cx.windows().terminal_params(terminal)?;
-    Ok(Value::NIL)
+    Ok(match cx.vm_mut().text_terminal() { Some(tty) => cx.string(&tty.tty_type), None => Value::NIL })
 }}
 defsubr! { name = "suspend-tty", gnu = "term.c:2534", effect = Global,
 fn suspend_tty(cx; optional tty: Value) {

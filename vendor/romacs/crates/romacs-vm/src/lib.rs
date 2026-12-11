@@ -38,6 +38,7 @@ mod keymap;
 mod char_table;
 mod graphics;
 mod width_rule;
+pub use width_rule::WidthRule;
 mod map_keymap;
 mod where_is;
 #[cfg(test)]
@@ -72,6 +73,8 @@ mod layout_host;
 mod layout_view;
 mod display_host;
 mod session_host;
+mod text_terminal;
+pub use text_terminal::TextTerminal;
 mod ui;
 mod terminal;
 mod browser_host;

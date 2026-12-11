@@ -9,6 +9,8 @@ use romacs_layout_input::{BandMarks, Columns, MeasureInput, NoFont, BAND_ACCENT,
 
 /// SNAPSHOT's tab bar, pane headers and panes over its windows in FRAME.
 pub(crate) fn paint_bars(frame: &mut FrameGlyphBuffer, snapshot: &FrameSnapshot, store: &mut Store) -> Result<(), String> {
+    // In cells, a terminal's, the bars are not painted: they need fonts.
+    if matches!(store.backend, Backend::Cells { .. }) { frame.panes = vec![]; return Ok(()); }
     if snapshot.tab_bar.is_some() || snapshot.pane_headers.is_some() {
         frame.glyphs.begin_bars();
         if let Some(tab_bar) = &snapshot.tab_bar { paint_tab_bar(frame, tab_bar, snapshot.width as f32, store.resolver()?, &snapshot.no_font)?; }

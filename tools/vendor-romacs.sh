@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Copy the romacs Elisp VM's crate closure, Lisp tree and data into vendor/romacs.
-# usage: tools/vendor-romacs.sh <path-to-romacs-checkout> [destination]
+# usage: tools/vendor-romacs.sh <path-to-romacs-checkout> <GNU-emacs-lisp-dir> [destination]
 # The destination defaults to vendor/romacs; another one lets a check replay
 # the whole vendoring and compare it with the tree in place.
 set -euo pipefail
 src=${1:?path to a romacs checkout}
 tools="$(cd "$(dirname "$0")" && pwd)"
-dst=${2:-"$tools/../vendor/romacs"}
+gnu_lisp=${2:?GNU Emacs lisp directory, e.g. .../share/emacs/31.2/lisp}
+dst=${3:-"$tools/../vendor/romacs"}
 crates=$(cd "$src" && cargo metadata --format-version 1 --locked | python3 -I -c '
 import json,sys,os
 m=json.load(sys.stdin)
@@ -42,10 +43,13 @@ printf '%s\n' $crates > "$dst/VENDORED_CRATES"
 python3 -I "$tools/trim-romacs-workspace.py" "$dst"
 # neomacs's changes to the crates, made against UPSTREAM_REV, in order: the
 # macOS port, then the terminal frontend's (cell painting, terminal
-# identity). A failed apply means upstream moved under it: port the
+# identity), then what Doom needs of the VM and its Lisp
+# (tools/doom-batch.py measures it). A failed apply means upstream moved under it: port the
 # rejects, then regenerate that patch against the tree the ones before it
 # leave.
-for p in romacs-macos.patch romacs-tty.patch; do
+for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch; do
   [ -s "$tools/$p" ] && patch -s -d "$dst" -p1 --forward < "$tools/$p"
 done
-true
+# GNU libraries romacs dropped that Doom's packages require, copied from
+# GNU Emacs's lisp directory (the bootstrap loads buff-menu and their autoloads).
+python3 -I "$tools/restore-gnu-lisp.py" "$gnu_lisp" --dest "$dst/lisp"

@@ -11,8 +11,10 @@ use crate::char_table::CharTableView;
 use crate::data::Object;
 use crate::{Result, Value, Vm};
 
+/// Public for a host that lays out in cells (`HostFrame::columns`): it
+/// reads the rule only through `romacs_layout_input::Columns`.
 #[derive(Clone)]
-pub(crate) struct WidthRule {
+pub struct WidthRule {
     /// SANE_TAB_WIDTH.
     pub(crate) tab: usize,
     /// `char-width-table', then its parents: a table without a parent,
@@ -67,6 +69,16 @@ impl Vm {
         let read = |vm: &mut Vm, k: Known| { let slot = vm.known_slot(k); vm.variable_value(slot) };
         let (tab, ctl_arrow, table) = (read(self, Known::TabWidth)?, read(self, Known::CtlArrow)?, read(self, Known::CharWidthTable)?);
         Ok(self.rule_of(tab, ctl_arrow, table))
+    }
+    /// The selected window's buffer's width rule: what a host laying the
+    /// frame out in cells counts a character's columns by.
+    ///
+    /// # Errors
+    /// When the selected window or its buffer's variables cannot be read.
+    pub fn selected_width_rule(&mut self) -> Result<WidthRule> {
+        let window = self.selected_window_value()?;
+        let buffer = self.window(window)?.buffer;
+        self.buffer_width_rule(buffer)
     }
     /// BUFFER's width rule, its own `tab-width' and `ctl-arrow'.
     pub(crate) fn buffer_width_rule(&mut self, buffer: Value) -> Result<WidthRule> {

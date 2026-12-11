@@ -34,6 +34,8 @@ pub(crate) struct Ui {
     pub(crate) host_input: Option<Box<dyn HostInput>>,
     /// A host wait in progress, its host moved out of `host_input`.
     pub(crate) host_wait: Option<HostWait>,
+    /// The text terminal the initial frame shows on (text_terminal.rs).
+    pub(crate) text_terminal: Option<crate::TextTerminal>,
 }
 
 impl Ui {
@@ -41,7 +43,7 @@ impl Ui {
     fn is_empty(&self) -> bool {
         self.layout_host.is_none() && self.session_host.is_none() && self.display.is_none() && self.terminal_host.is_none()
             && self.browser.is_none()
-            && self.host_input.is_none() && self.host_wait.is_none()
+            && self.host_input.is_none() && self.host_wait.is_none() && self.text_terminal.is_none()
     }
 }
 

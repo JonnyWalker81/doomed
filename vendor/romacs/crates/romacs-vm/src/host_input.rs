@@ -45,6 +45,11 @@ pub struct HostFrame<'a> {
     pub submission: &'a mut Option<romacs_display_protocol::submission::SubmissionReceipt>,
     /// The text animations drawn over this frame (`Vm::text_animations').
     pub text_animations: Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>,
+    /// The selected window's buffer's width rule, which a host painting in
+    /// character cells (a terminal) counts a character's columns by, as
+    /// the VM's own motion and measuring do. Read it within `redisplay`:
+    /// it names the VM's tables.
+    pub columns: crate::WidthRule,
 }
 
 /// What the host answers a read with.
@@ -657,7 +662,8 @@ fn paint_with(vm: &mut Vm, started: std::time::Instant, frame: Result<romacs_lay
     let typing = vm.typing_picture(&frame);
     let input = vm.typing_awaits_frame();
     let mut submission = None;
-    let painted = HostFrame { frame, selected, minibuffer, snapshot, text_animations, typing, input, submission: &mut submission };
+    let columns = vm.selected_width_rule()?;
+    let painted = HostFrame { frame, selected, minibuffer, snapshot, text_animations, typing, input, submission: &mut submission, columns };
     let ends = submit(vm, painted)?;
     match &submission { Some(receipt) => vm.typing_submitted(receipt), None => vm.typing_unchanged() }
     hand_typing(vm);

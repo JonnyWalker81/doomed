@@ -12,3 +12,4 @@ romacs-layout-input = { path = "../../vendor/romacs/crates/romacs-layout-input" 
 romacs-display-protocol = { path = "../../vendor/romacs/crates/romacs-display-protocol" }
 romacs-core = { path = "../../vendor/romacs/crates/romacs-core" }
 libc = "0.2"
+rustc-hash = "2"
