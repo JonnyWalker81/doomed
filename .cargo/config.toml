@@ -1,0 +1,8 @@
+[env]
+# romacs build scripts read etc/ under the workspace they were vendored from.
+CARGO_WORKSPACE_DIR = { value = "vendor/romacs", relative = true, force = true }
+# Upstream romacs's settings: test threads get 128 MB stacks (the
+# conservative GC scans thread stacks, so no stacker segments), and the
+# bundled SQLite takes the bound-parameter limit distro builds use.
+RUST_MIN_STACK = "134217728"
+SQLITE_MAX_VARIABLE_NUMBER = "250000"

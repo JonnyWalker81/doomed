@@ -1,0 +1,118 @@
+//! neomacs: a terminal Emacs over the romacs Emacs Lisp VM.
+//!
+//! Only GNU's `emacs --batch ARGS...` exists so far: a VM booted from
+//! source through romacs's batch loadup chain
+//! (`lisp/session/romacs-loadup-bootstrap.el`), then startup.el's
+//! `command-line-1` over ARGS (`--eval`, `-l`, `-f`, `-L`, ...) and
+//! `(kill-emacs t)`, as romacs's `romacs--batch-top-level` runs them. An
+//! error reaching top level prints to stderr and exits 255, as GNU's does.
+//! Modelled on romacs-vm-gui's batch.rs, without its world images.
+
+mod load_path;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use romacs_vm::Vm;
+
+#[global_allocator]
+static ALLOCATOR: romacs_vm::world::arena::Arena = romacs_vm::world::arena::Arena;
+
+/// The evaluator's stack, romacs-vm-gui's: deep Lisp recursion runs on it.
+const EVALUATOR_STACK_SIZE: usize = 64 * 1024 * 1024;
+
+const USAGE: &str = "usage: neomacs --batch [-Q] [ARGS...]";
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1).peekable();
+    let mut quick = false;
+    while let Some(arg) = args.peek() {
+        match arg.as_str() {
+            "-Q" | "-quick" | "--quick" => quick = true,
+            "--batch" | "-batch" => {
+                args.next();
+                return finish(batch(args.collect(), quick));
+            }
+            _ => break,
+        }
+        args.next();
+    }
+    eprintln!("neomacs: only batch mode exists yet\n{USAGE}");
+    ExitCode::from(2)
+}
+
+fn finish(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("neomacs: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `emacs --batch ARGS`: on an evaluator thread with a deep stack, since
+/// the main thread's is the system's 8 MB.
+fn batch(args: Vec<String>, quick: bool) -> Result<(), String> {
+    // startup.el `command-line' consumes these before `command-line-1'.
+    let mut args = args.into_iter().peekable();
+    let mut quick = quick;
+    while let Some(arg) = args.peek() {
+        match arg.as_str() {
+            "-Q" | "-quick" | "--quick" => quick = true,
+            "-q" | "-no-init-file" | "--no-init-file" | "-no-site-file" | "--no-site-file" => {}
+            _ => break,
+        }
+        args.next();
+    }
+    let args: Vec<String> = args.collect();
+    std::thread::Builder::new()
+        .name("neomacs-evaluator".into())
+        .stack_size(EVALUATOR_STACK_SIZE)
+        .spawn(move || run(&args, quick))
+        .map_err(|e| format!("spawn evaluator: {e}"))?
+        .join()
+        .map_err(|_| "the evaluator panicked".to_owned())?
+}
+
+fn run(args: &[String], quick: bool) -> Result<(), String> {
+    let mut vm = boot()?;
+    vm.set_session_host(Some(Box::new(|code| {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        std::process::exit(code)
+    })));
+    let args: Vec<String> = args.iter().map(|arg| lisp_string(arg)).collect();
+    vm.eval_source(&format!("(romacs--batch-top-level {} '({}))", if quick { "t" } else { "nil" }, args.join(" ")))?;
+    Err("kill-emacs returned".into())
+}
+
+/// A VM through the batch loadup chain, from source: GNU batch's initial
+/// terminal frame of 80 by 25 one-pixel characters, `noninteractive', the
+/// VM's Lisp prelude, then the bootstrap file, which ends by taking the
+/// batch session's startup steps (`romacs-batch-startup').
+fn boot() -> Result<Vm, String> {
+    let lisp = lisp_dir()?;
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(80, 25, 1, 1)?;
+    vm.set_load_path(&load_path::batch_load_path(&lisp)?)?;
+    vm.eval_source("(setq noninteractive t)")?;
+    vm.install_lisp_prelude()?;
+    let bootstrap = lisp.join("session/romacs-loadup-bootstrap.el");
+    vm.eval_source(&format!("(load {} nil t t)", lisp_string(&bootstrap.to_string_lossy())))?;
+    Ok(vm)
+}
+
+/// The runtime tree's `lisp/`, canonical: the VM finds the tree (its build
+/// directory's record, `ROMACS_RUNTIME_ROOT`, or one beside the executable).
+fn lisp_dir() -> Result<PathBuf, String> {
+    let lisp: PathBuf = romacs_vm::host::runtime_root().join("lisp");
+    Path::new(&lisp).canonicalize().map_err(|e| format!("Lisp directory {}: {e}", lisp.display()))
+}
+
+/// TEXT as a Lisp string literal.
+fn lisp_string(text: &str) -> String {
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t");
+    format!("\"{escaped}\"")
+}
