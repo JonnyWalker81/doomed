@@ -1,0 +1,1 @@
+Remove romacs--settle-take: the isolate, worker and file notification Lisp no longer calls it.

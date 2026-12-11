@@ -1,0 +1,13 @@
+[package]
+name = "romacs-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The editor core: turn and claim types and pure editor modules"
+
+[dependencies]
+# UAX#9 bidi classes for current-bidi-paragraph-direction.
+unicode-bidi = "0.3.18"
+
+[lints]
+workspace = true

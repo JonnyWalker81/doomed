@@ -1,0 +1,1 @@
+simple.el's line-move is a shim over the native romacs--line-move; line-move-partial, -finish and -to-column are gone.

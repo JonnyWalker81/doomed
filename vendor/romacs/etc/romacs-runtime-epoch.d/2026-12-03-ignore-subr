@@ -1,0 +1,1 @@
+ignore and always are subrs (prims/ignore.rs) instead of subr.el defuns, which the executable must define.

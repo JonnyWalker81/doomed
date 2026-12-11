@@ -1,0 +1,1 @@
+paren.el's helpers near point are primitives (prims/show_paren.rs); paren.el no longer defines them.

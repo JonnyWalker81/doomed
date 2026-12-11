@@ -1,0 +1,42 @@
+[package]
+name = "romacs-font"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Evaluator-free font resolution for Romacs: plain-data faces and fontsets to exact resolved fonts"
+
+# This crate must never depend on an evaluator. Its whole purpose is that a
+# display built on it cannot reach romacs-core through the font path; the
+# dependency graph, not discipline, enforces it.
+
+[dependencies]
+cosmic-text.workspace = true
+fontdb.workspace = true
+once_cell.workspace = true
+romacs-display-protocol.workspace = true
+romacs-layout-input = { path = "../romacs-layout-input" }
+rustc-hash.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ttf-parser.workspace = true
+fontconfig.workspace = true
+yeslogic-fontconfig-sys.workspace = true
+freetype-rs.workspace = true
+
+# macOS ships neither library: Fontconfig is opened at run time, which a
+# layout in character cells (a terminal's) never does, and FreeType is
+# built from its bundled source.
+[target.'cfg(target_os = "macos")'.dependencies]
+fontconfig = { workspace = true, features = ["dlopen"] }
+yeslogic-fontconfig-sys = { workspace = true, features = ["dlopen"] }
+freetype-rs = { workspace = true, features = ["bundled"] }
+
+[dev-dependencies]
+romacs-renderer-wgpu = { workspace = true, features = ["test-gpu"] }
+romacs-test-fonts.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

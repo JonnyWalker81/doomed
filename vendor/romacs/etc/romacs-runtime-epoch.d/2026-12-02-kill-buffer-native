@@ -1,0 +1,1 @@
+kill-buffer runs its hooks natively; lisp/vm/buffer_lifecycle.el is gone.

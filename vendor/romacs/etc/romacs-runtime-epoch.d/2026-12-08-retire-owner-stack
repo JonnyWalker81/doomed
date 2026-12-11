@@ -1,0 +1,1 @@
+Retire the unwired multi-process Elisp owner stack (`lisp/vm/owner.el`, `lisp/vm/owner-window.el`, `prims/owner_window.rs`, and `romacs--owner-{become,ping}`); move `owner--turn-start` and `romacs-turn-end` no-ops to `lisp/vm/keyboard.el`.

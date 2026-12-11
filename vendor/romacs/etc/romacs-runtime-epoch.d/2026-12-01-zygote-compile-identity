@@ -1,0 +1,1 @@
+romacs--isolate-become-zygote calls the new romacs--compiled-lisp-identity, so its children inherit the compile identity.

@@ -1,0 +1,1 @@
+minibuf.el no longer defines romacs--minibuffer-prompt-end or romacs--minibuffer-contents: minibuffer-prompt-end, minibuffer-contents and minibuffer-contents-no-properties are native

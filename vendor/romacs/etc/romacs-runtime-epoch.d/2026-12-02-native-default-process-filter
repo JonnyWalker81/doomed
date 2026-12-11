@@ -1,0 +1,1 @@
+internal-default-process-filter becomes a native primitive (prims/process_filter.rs); its Lisp definition in lisp/vm/subprocess.el is gone, and romacs--dispose-process-output calls the filter itself.

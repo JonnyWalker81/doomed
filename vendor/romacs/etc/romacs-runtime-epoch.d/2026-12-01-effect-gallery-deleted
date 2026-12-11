@@ -1,0 +1,1 @@
+romacs-effects.el no longer defines the effect gallery; romacs--effect-replace is gone and romacs-effect-names takes no scope.

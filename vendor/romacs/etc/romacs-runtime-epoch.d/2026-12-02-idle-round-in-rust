@@ -1,0 +1,1 @@
+keyboard.el no longer defines romacs--read-host-char, -read-host-input, -read-host-input-event, -dispatch-background, -idle-auto-save, -auto-save-due-p, -auto-save-delay or -idle-collect: read_char's host wait and the GUI's idle pass are one Rust round (command_loop/idle.rs, romacs--idle-round)

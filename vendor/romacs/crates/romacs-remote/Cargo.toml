@@ -1,0 +1,30 @@
+[package]
+name = "romacs-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Multiplexed native remote agent daemon and client for Romacs"
+
+[[bin]]
+name = "romacs-remote"
+path = "src/main.rs"
+
+[dependencies]
+crossbeam-channel.workspace = true
+flate2.workspace = true
+getrandom.workspace = true
+romacs-keeper = { path = "../romacs-keeper" }
+romacs-remote-proto = { path = "../romacs-remote-proto" }
+rustc-hash.workspace = true
+rustix = { workspace = true, features = ["event", "fs", "net", "param", "pipe", "process", "pty", "system", "termios", "time"] }
+serde_json.workspace = true
+sha2.workspace = true
+signal-hook = { version = "0.4", default-features = false }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

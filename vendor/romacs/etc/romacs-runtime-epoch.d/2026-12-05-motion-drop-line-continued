@@ -1,0 +1,1 @@
+display--line-is-continued-p is gone: line-move-partial, its only caller, went with simple.el's line-move.

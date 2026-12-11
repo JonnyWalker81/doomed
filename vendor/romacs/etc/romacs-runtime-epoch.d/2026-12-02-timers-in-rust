@@ -1,0 +1,1 @@
+subprocess.el no longer defines romacs--timer-check, -check-idle, -delay, -start-idle, -stop-idle or -check-2, and timer.el no longer defines internal-timer-start-idle: the timer pass and idleness are primitives, and romacs--timer-run runs a ripe timer

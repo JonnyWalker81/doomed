@@ -1,0 +1,1 @@
+A wait for process output quits at the top of each round and as it ends through romacs--maybe-quit, which subprocess.el calls.

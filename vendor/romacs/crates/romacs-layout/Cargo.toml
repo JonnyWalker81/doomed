@@ -1,0 +1,19 @@
+[package]
+name = "romacs-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Romacs Icons' family, which icons resolve to first.
+romacs-icon-font = { path = "../romacs-icon-font" }
+romacs-layout-input = { path = "../romacs-layout-input" }
+romacs-display-protocol.workspace = true
+romacs-font.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+romacs-vm = { path = "../romacs-vm" }
+
+[lints]
+workspace = true

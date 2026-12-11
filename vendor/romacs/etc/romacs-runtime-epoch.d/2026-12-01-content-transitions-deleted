@@ -1,0 +1,1 @@
+romacs-effects.el no longer defines the buffer and scroll transition options, and romacs-effect-schema has no buffer-transition or scroll-transition slot.

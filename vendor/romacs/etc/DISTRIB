@@ -1,0 +1,14 @@
+						-*- text -*-
+            Romacs availability information
+
+Romacs's source, releases and bug reports are at
+
+    https://git.thanosapollo.org/romacs
+
+To install the latest release:
+
+    curl -fsSL https://thanosapollo.org/romacs/install.sh | bash
+
+and the rolling build of the development branch:
+
+    curl -fsSL https://thanosapollo.org/romacs/install.sh | bash -s -- --nightly

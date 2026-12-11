@@ -1,0 +1,17 @@
+[package]
+name = "romacs-remote-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wire protocol, framing, and remote path parser for romacs-remote"
+
+[dependencies]
+base64.workspace = true
+flate2.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

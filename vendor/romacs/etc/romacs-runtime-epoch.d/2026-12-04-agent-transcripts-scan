@@ -1,0 +1,1 @@
+Add romacs--agent-transcripts-scan, romacs--agent-transcript-describe, romacs--agent-owner-lock, and native-identity columns on session rows.

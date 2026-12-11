@@ -1,0 +1,30 @@
+[package]
+name = "romacs-display-protocol"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared display protocol types for Romacs layout/render/runtime"
+
+[dependencies]
+rustc-hash.workspace = true
+bitflags.workspace = true
+num_enum.workspace = true
+serde.workspace = true
+nutype.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+strum.workspace = true
+tracing.workspace = true
+crossbeam-channel.workspace = true
+romacs-logo.workspace = true
+romacs-snapshot = { path = "../romacs-snapshot" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+romacs-infra.workspace = true
+
+[lints]
+workspace = true

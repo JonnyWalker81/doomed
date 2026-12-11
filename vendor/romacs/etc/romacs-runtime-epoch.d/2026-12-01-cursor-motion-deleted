@@ -1,0 +1,1 @@
+The display no longer has the cursor-motion effect or cursor-look's morph property, so romacs-effects.el stops naming them.

@@ -1,0 +1,1 @@
+romacs-effects.el no longer defines the window animation options, and romacs-effect-schema has no window-open, window-close, window-resize, window-movement or window-animations slot.

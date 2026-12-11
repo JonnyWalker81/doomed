@@ -1,0 +1,2364 @@
+diff --color -ruN a/crates/romacs-allocator/Cargo.toml b/crates/romacs-allocator/Cargo.toml
+--- a/crates/romacs-allocator/Cargo.toml	2026-12-10 18:47:56
++++ b/crates/romacs-allocator/Cargo.toml	2026-12-10 18:47:56
+@@ -9,9 +9,12 @@
+ 
+ [dependencies]
+ libc.workspace = true
+-rustix.workspace = true
+ tikv-jemallocator = { version = "0.7", default-features = false }
+ tikv-jemalloc-sys = { version = "0.7", default-features = false, features = ["stats"] }
++
++# The file heap (src/file_heap.rs) is Linux-only.
++[target.'cfg(target_os = "linux")'.dependencies]
++rustix.workspace = true
+ 
+ [lints]
+ workspace = true
+diff --color -ruN a/crates/romacs-allocator/src/file_heap.rs b/crates/romacs-allocator/src/file_heap.rs
+--- a/crates/romacs-allocator/src/file_heap.rs	2026-12-10 18:47:56
++++ b/crates/romacs-allocator/src/file_heap.rs	2026-12-10 18:47:56
+@@ -94,50 +94,7 @@
+ /// mappings, which follow one another in the file, into one.
+ const GROW_LIMIT: usize = 64 << 20;
+ 
+-/// Why the file heap did not start. Each leaves the process as it was.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub enum Refused {
+-    /// It has started already.
+-    Started,
+-    /// The length is not whole pages.
+-    Range,
+-    /// The fork handlers, the memory file, the page map, userfaultfd or the
+-    /// range: the step and errno.
+-    System(&'static str, i32),
+-    /// jemalloc would not make the arena, or bind the calling thread to it.
+-    Arena(i32),
+-}
+-
+-/// What a fold copied into the file.
+-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+-pub struct Fold {
+-    pub pages: usize,
+-    pub runs: usize,
+-}
+-
+-/// The heap's counts so far.
+-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+-pub struct Stats {
+-    /// Bytes of the range handed to the arena.
+-    pub mapped: usize,
+-    pub folds: u64,
+-    pub folded_pages: u64,
+-    /// Bytes purged that left the file, and bytes purged while a reader kept them in it.
+-    pub punched: u64,
+-    pub kept: u64,
+-    /// Forked children, and theirs, that may still read the file;
+-    /// `usize::MAX` once one was forked that nothing tracks.
+-    pub readers: usize,
+-    /// Forks whose child mapped the file, and forks that were the kernel's own.
+-    pub lazy_forks: u64,
+-    pub plain_forks: u64,
+-    /// Scans or watches the kernel refused. After the first, no fold runs and no fork is lazy.
+-    pub failed_folds: u64,
+-    /// Bytes handed to the arena from anonymous memory outside the range,
+-    /// when the range had no room: forks copy their page-table entries as
+-    /// any memory's, and no fold sees them.
+-    pub outside: u64,
+-}
++include!("file_heap_types.rs");
+ 
+ /// What `start` made, for the process's life.
+ struct Heap {
+diff --color -ruN a/crates/romacs-allocator/src/file_heap_off.rs b/crates/romacs-allocator/src/file_heap_off.rs
+--- a/crates/romacs-allocator/src/file_heap_off.rs	1969-12-31 16:00:00
++++ b/crates/romacs-allocator/src/file_heap_off.rs	2026-12-10 18:47:56
+@@ -0,0 +1,27 @@
++//! The file heap off: this system has no userfaultfd write-protect or
++//! `PAGEMAP_SCAN` to read written pages from, so `start` refuses and every
++//! path is the plain allocator's, as on Linux with the heap never started.
++
++include!("file_heap_types.rs");
++
++/// Whether the file heap serves this process: never.
++#[must_use]
++pub fn active() -> bool { false }
++
++/// Whether AT lies in the file heap's range: it has none.
++#[must_use]
++pub fn owns(_at: usize) -> bool { false }
++
++/// # Errors
++/// Always `Refused::System` with `ENOSYS`: the file heap is Linux-only.
++pub fn start(_len: usize) -> Result<(), Refused> { Err(Refused::System("file heap (Linux only)", libc::ENOSYS)) }
++
++/// Run FORK as an ordinary fork: with no file heap no fork is lazy.
++pub fn lazily<T>(fork: impl FnOnce() -> T) -> T { fork() }
++
++/// Nothing to fold: the heap is off.
++#[must_use]
++pub fn fold() -> Option<Fold> { None }
++
++#[must_use]
++pub fn stats() -> Stats { Stats::default() }
+diff --color -ruN a/crates/romacs-allocator/src/file_heap_types.rs b/crates/romacs-allocator/src/file_heap_types.rs
+--- a/crates/romacs-allocator/src/file_heap_types.rs	1969-12-31 16:00:00
++++ b/crates/romacs-allocator/src/file_heap_types.rs	2026-12-10 18:47:56
+@@ -0,0 +1,47 @@
++// The file heap's public types, shared by its Linux implementation
++// (file_heap.rs) and the refusal elsewhere (file_heap_off.rs).
++
++/// Why the file heap did not start. Each leaves the process as it was.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Refused {
++    /// It has started already.
++    Started,
++    /// The length is not whole pages.
++    Range,
++    /// The fork handlers, the memory file, the page map, userfaultfd or the
++    /// range: the step and errno.
++    System(&'static str, i32),
++    /// jemalloc would not make the arena, or bind the calling thread to it.
++    Arena(i32),
++}
++
++/// What a fold copied into the file.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Fold {
++    pub pages: usize,
++    pub runs: usize,
++}
++
++/// The heap's counts so far.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Stats {
++    /// Bytes of the range handed to the arena.
++    pub mapped: usize,
++    pub folds: u64,
++    pub folded_pages: u64,
++    /// Bytes purged that left the file, and bytes purged while a reader kept them in it.
++    pub punched: u64,
++    pub kept: u64,
++    /// Forked children, and theirs, that may still read the file;
++    /// `usize::MAX` once one was forked that nothing tracks.
++    pub readers: usize,
++    /// Forks whose child mapped the file, and forks that were the kernel's own.
++    pub lazy_forks: u64,
++    pub plain_forks: u64,
++    /// Scans or watches the kernel refused. After the first, no fold runs and no fork is lazy.
++    pub failed_folds: u64,
++    /// Bytes handed to the arena from anonymous memory outside the range,
++    /// when the range had no room: forks copy their page-table entries as
++    /// any memory's, and no fold sees them.
++    pub outside: u64,
++}
+diff --color -ruN a/crates/romacs-allocator/src/lib.rs b/crates/romacs-allocator/src/lib.rs
+--- a/crates/romacs-allocator/src/lib.rs	2026-12-10 18:47:56
++++ b/crates/romacs-allocator/src/lib.rs	2026-12-10 18:47:56
+@@ -1,5 +1,8 @@
+ //! The production allocator for Romacs: jemalloc, with its statistics.
+ 
++// The file heap needs userfaultfd's write-protect and PAGEMAP_SCAN, which
++// only Linux has. Elsewhere it is always off: `start` refuses.
++#[cfg_attr(not(target_os = "linux"), path = "file_heap_off.rs")]
+ pub mod file_heap;
+ 
+ pub use tikv_jemallocator::Jemalloc as PlatformAllocator;
+diff --color -ruN a/crates/romacs-keeper/src/address.rs b/crates/romacs-keeper/src/address.rs
+--- a/crates/romacs-keeper/src/address.rs	2026-12-10 18:47:56
++++ b/crates/romacs-keeper/src/address.rs	2026-12-10 18:47:56
+@@ -9,14 +9,17 @@
+ //! `chdir`: the session has other threads.
+ 
+ use std::io;
++#[cfg(target_os = "linux")]
+ use std::os::fd::AsRawFd;
+ use std::os::unix::net::{UnixListener, UnixStream};
+ use std::path::{Path, PathBuf};
+ 
++#[cfg(target_os = "linux")]
+ use rustix::fs::{Mode, OFlags};
+ 
+ /// Run WITH on a short name for PATH, made through a descriptor of its
+ /// directory that lives as long as the call.
++#[cfg(target_os = "linux")]
+ fn through_directory<T>(path: &Path, with: impl FnOnce(PathBuf) -> io::Result<T>) -> io::Result<T> {
+     let directory = path.parent().map(|d| if d.as_os_str().is_empty() { Path::new(".") } else { d });
+     let (Some(directory), Some(name)) = (directory, path.file_name()) else {
+@@ -26,6 +29,12 @@
+     with(Path::new("/proc/self/fd").join(directory.as_raw_fd().to_string()).join(name))
+ }
+ 
++/// macOS has no /proc/self/fd to shorten a path through, and no O_PATH:
++/// WITH gets PATH itself, and the system refuses one longer than an
++/// address holds (104 bytes) with its own error.
++#[cfg(not(target_os = "linux"))]
++fn through_directory<T>(path: &Path, with: impl FnOnce(PathBuf) -> io::Result<T>) -> io::Result<T> { with(path.to_owned()) }
++
+ /// Listen at PATH.
+ ///
+ /// # Errors
+@@ -47,7 +56,16 @@
+ pub fn connect_nonblocking(path: &Path) -> io::Result<UnixStream> {
+     use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+     through_directory(path, |short| {
++        #[cfg(target_os = "linux")]
+         let socket = rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::NONBLOCK | SocketFlags::CLOEXEC, None)?;
++        // No SOCK_NONBLOCK or SOCK_CLOEXEC at socket(2) here: set both after.
++        #[cfg(not(target_os = "linux"))]
++        let socket = {
++            let socket = rustix::net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::empty(), None)?;
++            rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::CLOEXEC)?;
++            rustix::fs::fcntl_setfl(&socket, rustix::fs::OFlags::NONBLOCK)?;
++            socket
++        };
+         rustix::net::connect(&socket, &SocketAddrUnix::new(short)?)?;
+         Ok(UnixStream::from(socket))
+     })
+@@ -57,6 +75,7 @@
+ mod tests {
+     use super::*;
+ 
++    #[cfg(target_os = "linux")]
+     #[test]
+     fn a_path_deeper_than_an_address_binds_and_connects() {
+         let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+diff --color -ruN a/crates/romacs-keeper/src/lib.rs b/crates/romacs-keeper/src/lib.rs
+--- a/crates/romacs-keeper/src/lib.rs	2026-12-10 18:47:56
++++ b/crates/romacs-keeper/src/lib.rs	2026-12-10 18:47:56
+@@ -75,9 +75,15 @@
+ 
+ pub mod address;
+ pub mod client;
++// The keeper daemon is its children's subreaper, waits on pidfds and a
++// SIGCHLD signalfd, and replaces itself through a memfd: Linux-only. Off
++// Linux `server` keeps only what sessions share with it, and `run::main`
++// refuses to start.
++#[cfg(target_os = "linux")]
+ pub mod exec;
+ pub mod proto;
+ pub mod run;
++#[cfg_attr(not(target_os = "linux"), path = "server_off.rs")]
+ pub mod server;
+ pub mod spawn;
+ pub mod table;
+diff --color -ruN a/crates/romacs-keeper/src/run.rs b/crates/romacs-keeper/src/run.rs
+--- a/crates/romacs-keeper/src/run.rs	2026-12-10 18:47:56
++++ b/crates/romacs-keeper/src/run.rs	2026-12-10 18:47:56
+@@ -11,12 +11,19 @@
+ //! One keeper serves one socket: a lock beside the socket is held for the
+ //! keeper's life, and a second keeper for the same path exits at once.
+ 
++#[cfg(target_os = "linux")]
+ use std::io::{Read, Write};
++#[cfg(target_os = "linux")]
+ use std::os::fd::{AsFd, OwnedFd, RawFd};
+ use std::path::{Path, PathBuf};
+-use std::process::{ExitCode, Stdio};
++use std::process::ExitCode;
++#[cfg(target_os = "linux")]
++use std::process::Stdio;
+ 
+-use crate::server::{fresh, Build, Keeper};
++use crate::server::Build;
++#[cfg(target_os = "linux")]
++use crate::server::{fresh, Keeper};
++#[cfg(target_os = "linux")]
+ use crate::table::Table;
+ 
+ /// Where the keeper of session NAME listens, under the runtime directory.
+@@ -24,6 +31,7 @@
+ #[must_use]
+ pub fn socket_path(runtime: &Path, name: &str) -> PathBuf { runtime.join("romacs").join(name).join("keeper.sock") }
+ 
++#[cfg(target_os = "linux")]
+ /// Take the lock that makes this the one keeper of SOCKET; `None` when
+ /// another holds it. The table keeps the descriptor, across an exec too.
+ fn lock(socket: &Path) -> std::io::Result<Option<OwnedFd>> {
+@@ -32,6 +40,7 @@
+     Ok(file.try_lock().is_ok().then(|| file.into()))
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// Leave the starting process: start this program again with ARGS and
+ /// `--detached`, with no environment, directory `/` and no standard
+ /// streams but its output, a pipe on which it reports that it listens.
+@@ -47,6 +56,7 @@
+     if answer == "ready" { Ok(()) } else { Err("the detached keeper did not start".into()) }
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// In the process [`detach`] started: lead a new session, without a
+ /// terminal, and take the standard output as the report pipe, leaving
+ /// all three standard streams on one read-write `/dev/null`.
+@@ -60,6 +70,7 @@
+     Ok(std::fs::File::from(report))
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn serve(table: Table, build: Build) -> Result<(), String> {
+     let path = PathBuf::from(String::from_utf8_lossy(&table.socket_path).into_owned());
+     let mut keeper = Keeper::new(table, build).map_err(|e| e.to_string())?;
+@@ -68,6 +79,7 @@
+     Ok(())
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn start(socket: &Path, detaching: bool, idle_ms: Option<u64>, build: Build) -> Result<(), String> {
+     let mut report = if detaching { Some(detached().map_err(|e| e.to_string())?) } else { None };
+     let mut ready = || { if let Some(mut report) = report.take() { let _ = report.write_all(b"ready"); } };
+@@ -90,6 +102,7 @@
+ /// any descriptor of its own: on `--resume` it takes ownership of the
+ /// inherited descriptor numbers the table names, and closes every other
+ /// descriptor above the standard streams ([`crate::exec`]).
++#[cfg(target_os = "linux")]
+ #[must_use]
+ pub fn main(build: Build) -> ExitCode {
+     let args: Vec<String> = std::env::args().skip(1).collect();
+@@ -117,4 +130,13 @@
+             ExitCode::FAILURE
+         }
+     }
++}
++
++/// Off Linux the keeper does not run: it is its children's subreaper and
++/// waits on pidfds and a SIGCHLD signalfd, which this system lacks.
++#[cfg(not(target_os = "linux"))]
++#[must_use]
++pub fn main(_build: Build) -> ExitCode {
++    eprintln!("romacs-keeper: the session keeper is Linux-only");
++    ExitCode::FAILURE
+ }
+diff --color -ruN a/crates/romacs-keeper/src/server.rs b/crates/romacs-keeper/src/server.rs
+--- a/crates/romacs-keeper/src/server.rs	2026-12-10 18:47:56
++++ b/crates/romacs-keeper/src/server.rs	2026-12-10 18:47:56
+@@ -28,17 +28,8 @@
+ const GRACE_MS: u64 = 2000;
+ pub const DEFAULT_IDLE_MS: u64 = 60_000;
+ 
+-/// What differs between keeper builds, so tests can stand in for the next.
+-#[derive(Clone, Copy)]
+-pub struct Build {
+-    /// The newest table this build reads; it writes that version.
+-    pub table: u16,
+-}
++include!("server_shared.rs");
+ 
+-impl Default for Build {
+-    fn default() -> Self { Self { table: TABLE_VERSION } }
+-}
+-
+ struct Conn {
+     socket: UnixStream,
+     decoder: Decoder,
+@@ -128,12 +119,6 @@
+ 
+ fn set_cloexec(fd: BorrowedFd<'_>, on: bool) {
+     let _ = rustix::io::fcntl_setfd(fd, if on { FdFlags::CLOEXEC } else { FdFlags::empty() });
+-}
+-
+-/// The identity of an executable whose BYTES the caller read: a hash of them.
+-#[must_use]
+-pub fn bytes_hash(bytes: &[u8]) -> u64 {
+-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
+ }
+ 
+ /// The identity of the executable at PATH, read here: 0 if it cannot be
+diff --color -ruN a/crates/romacs-keeper/src/server_off.rs b/crates/romacs-keeper/src/server_off.rs
+--- a/crates/romacs-keeper/src/server_off.rs	1969-12-31 16:00:00
++++ b/crates/romacs-keeper/src/server_off.rs	2026-12-10 18:47:56
+@@ -0,0 +1,5 @@
++//! The keeper daemon off Linux: only what a session shares with it.
++
++use crate::table::TABLE_VERSION;
++
++include!("server_shared.rs");
+diff --color -ruN a/crates/romacs-keeper/src/server_shared.rs b/crates/romacs-keeper/src/server_shared.rs
+--- a/crates/romacs-keeper/src/server_shared.rs	1969-12-31 16:00:00
++++ b/crates/romacs-keeper/src/server_shared.rs	2026-12-10 18:47:56
+@@ -0,0 +1,19 @@
++// What sessions share with the keeper on every system: included by
++// server.rs (Linux) and server_off.rs.
++
++/// What differs between keeper builds, so tests can stand in for the next.
++#[derive(Clone, Copy)]
++pub struct Build {
++    /// The newest table this build reads; it writes that version.
++    pub table: u16,
++}
++
++impl Default for Build {
++    fn default() -> Self { Self { table: TABLE_VERSION } }
++}
++
++/// The identity of an executable whose BYTES the caller read: a hash of them.
++#[must_use]
++pub fn bytes_hash(bytes: &[u8]) -> u64 {
++    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
++}
+diff --color -ruN a/crates/romacs-keeper/src/spawn.rs b/crates/romacs-keeper/src/spawn.rs
+--- a/crates/romacs-keeper/src/spawn.rs	2026-12-10 18:47:56
++++ b/crates/romacs-keeper/src/spawn.rs	2026-12-10 18:47:56
+@@ -12,13 +12,19 @@
+ //! its `execve` ([`Plan::child`]), and a signal that rustix's `Signal`
+ //! cannot name ([`signal`]): realtime signals and 0.
+ 
++#[cfg(target_os = "linux")]
+ use std::ffi::CString;
+ use std::io;
+-use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
++#[cfg(target_os = "linux")]
++use std::os::fd::{AsFd, AsRawFd, RawFd};
++use std::os::fd::OwnedFd;
+ 
+ use romacs_record::{Error, Reader, Writer};
++#[cfg(target_os = "linux")]
+ use rustix::io::Errno;
++#[cfg(target_os = "linux")]
+ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitIdStatus, WaitOptions, WaitStatus};
++#[cfg(target_os = "linux")]
+ use rustix::pty::OpenptFlags;
+ 
+ use crate::proto::count;
+@@ -110,10 +116,12 @@
+     pub fds: Vec<OwnedFd>,
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn os<T: PartialOrd + Default>(result: T) -> io::Result<T> {
+     if result < T::default() { Err(io::Error::last_os_error()) } else { Ok(result) }
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// Retry CALL while a signal interrupts it.
+ fn restarting<T>(mut call: impl FnMut() -> rustix::io::Result<T>) -> io::Result<T> {
+     loop {
+@@ -124,15 +132,19 @@
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn pid(raw: i32) -> io::Result<Pid> { Pid::from_raw(raw).ok_or_else(|| io::ErrorKind::InvalidInput.into()) }
+ 
++#[cfg(target_os = "linux")]
+ fn pipe() -> io::Result<(OwnedFd, OwnedFd)> { Ok(rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?) }
+ 
++#[cfg(target_os = "linux")]
+ fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
+     use rustix::net::{AddressFamily, SocketFlags, SocketType};
+     Ok(rustix::net::socketpair(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None)?)
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// A pty's master and slave, sized: what `openpty` does, close-on-exec.
+ /// The master is opened as the C library's `posix_openpt` opens it, not by
+ /// rustix's `openpt`, which reports a full pty table (`ENOSPC`) as `EAGAIN`.
+@@ -147,9 +159,11 @@
+     Ok((master, slave))
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// The child's ends by descriptor number, and the spawner's.
+ type Ends = (Vec<(RawFd, OwnedFd)>, Vec<OwnedFd>);
+ 
++#[cfg(target_os = "linux")]
+ /// The child's and the spawner's ends for each slot of SPEC.
+ fn ends(spec: &Spec) -> io::Result<Ends> {
+     let (mut theirs, mut ours, mut slave) = (Vec::new(), Vec::new(), None::<OwnedFd>);
+@@ -174,10 +188,12 @@
+     Ok((theirs, ours))
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn c_strings(items: &[Vec<u8>]) -> io::Result<Vec<CString>> {
+     items.iter().map(|item| CString::new(item.as_slice()).map_err(|_| io::ErrorKind::InvalidInput.into())).collect()
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// Start the child SPEC describes. The caller becomes its parent.
+ ///
+ /// # Errors
+@@ -223,6 +239,18 @@
+     }
+ }
+ 
++/// Off Linux no child is spawned: a [`Child`] is named by a pidfd, which
++/// this system lacks, and only the keeper and the remote daemon, both
++/// Linux-only, spawn this way.
++///
++/// # Errors
++/// Always `Unsupported`.
++#[cfg(not(target_os = "linux"))]
++pub fn spawn(_spec: &Spec) -> io::Result<Child> {
++    Err(io::Error::new(io::ErrorKind::Unsupported, "romacs-keeper spawning is Linux-only (it names children by pidfd)"))
++}
++
++#[cfg(target_os = "linux")]
+ /// What the forked child needs, prepared before the fork.
+ struct Plan<'a> {
+     spec: &'a Spec,
+@@ -235,6 +263,7 @@
+     pty: Option<RawFd>,
+ }
+ 
++#[cfg(target_os = "linux")]
+ impl Plan<'_> {
+     /// Fork: the child becomes the program ([`Self::child`]), and the
+     /// parent gets its pid.
+@@ -342,12 +371,14 @@
+ }
+ 
+ impl Status {
++    #[cfg(target_os = "linux")]
+     fn of_wait(status: WaitStatus) -> Self {
+         if let Some(code) = status.exit_status() { return Status::Exited(code); }
+         if let Some(signal) = status.terminating_signal() { return Status::Signaled(signal); }
+         status.stopping_signal().map_or(Status::Continued, Status::Stopped)
+     }
+ 
++    #[cfg(target_os = "linux")]
+     fn of_waitid(status: &WaitIdStatus) -> Self {
+         if let Some(code) = status.exit_status() { return Status::Exited(code); }
+         if let Some(signal) = status.terminating_signal() { return Status::Signaled(signal); }
+@@ -383,6 +414,7 @@
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// The change of state of the child PIDFD names, if one is pending. Never
+ /// blocks; an exit reaps the child.
+ #[must_use]
+@@ -391,6 +423,7 @@
+     rustix::process::waitid(WaitId::PidFd(pidfd.as_fd()), options).ok().flatten().map(|status| Status::of_waitid(&status))
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// Any child's change of state, if one is pending: its pid and new status.
+ /// Never blocks; an exit reaps the child. Only for a process that is the
+ /// parent of every child it may meet (the keeper): elsewhere it would take
+@@ -401,6 +434,7 @@
+     rustix::process::wait(options).ok().flatten().map(|(pid, status)| (pid.as_raw_nonzero().get(), Status::of_wait(status)))
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// Send SIGNAL to the process PIDFD names, or to its process group when
+ /// GROUP names the group's leader pid (the child of a spec with a session).
+ /// That leader must be the caller's unreaped child, so its pid still names
+@@ -418,6 +452,7 @@
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ /// [`signal`] for a number rustix's safe `Signal` does not name: a
+ /// realtime signal, or 0, which only asks whether the process is there.
+ /// rustix makes one only by an unsafe constructor, so the system calls are
+diff --color -ruN a/crates/romacs-record/Cargo.toml b/crates/romacs-record/Cargo.toml
+--- a/crates/romacs-record/Cargo.toml	2026-12-10 18:47:56
++++ b/crates/romacs-record/Cargo.toml	2026-12-10 18:47:56
+@@ -11,5 +11,8 @@
+ memmap2.workspace = true
+ rustix = { workspace = true, features = ["fs", "net"] }
+ 
++[target.'cfg(target_os = "macos")'.dependencies]
++rustix = { workspace = true, features = ["shm"] }
++
+ [lints]
+ workspace = true
+diff --color -ruN a/crates/romacs-record/src/channel.rs b/crates/romacs-record/src/channel.rs
+--- a/crates/romacs-record/src/channel.rs	2026-12-10 18:47:56
++++ b/crates/romacs-record/src/channel.rs	2026-12-10 18:47:56
+@@ -13,6 +13,11 @@
+ use rustix::io::Errno;
+ use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+ 
++#[cfg(target_os = "linux")]
++const RECV_FLAGS: RecvFlags = RecvFlags::CMSG_CLOEXEC;
++#[cfg(target_os = "macos")]
++const RECV_FLAGS: RecvFlags = RecvFlags::empty();
++
+ /// The most descriptors one send or receive carries.
+ pub const MAX_FDS: usize = 8;
+ 
+@@ -55,9 +60,20 @@
+     if !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
+         return Err(io::Error::new(io::ErrorKind::InvalidInput, "descriptors do not fit one control message"));
+     }
+-    restarting(|| rustix::net::sendmsg(socket, &[IoSlice::new(bytes)], &mut control, SendFlags::NOSIGNAL))
++    restarting(|| rustix::net::sendmsg(socket, &[IoSlice::new(bytes)], &mut control, no_sigpipe(socket)?))
+ }
+ 
++/// The send flags that turn a closed peer into `EPIPE` instead of SIGPIPE.
++#[cfg(target_os = "linux")]
++fn no_sigpipe(_socket: &UnixStream) -> rustix::io::Result<SendFlags> { Ok(SendFlags::NOSIGNAL) }
++
++/// macOS has no `MSG_NOSIGNAL`; `SO_NOSIGPIPE` on the socket does the same.
++#[cfg(target_os = "macos")]
++fn no_sigpipe(socket: &UnixStream) -> rustix::io::Result<SendFlags> {
++    rustix::net::sockopt::set_socket_nosigpipe(socket, true)?;
++    Ok(SendFlags::empty())
++}
++
+ /// Send all of BYTES on a blocking socket, FDS with the first of them.
+ ///
+ /// # Errors
+@@ -84,7 +100,16 @@
+ pub fn receive(socket: &UnixStream, buffer: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Result<usize> {
+     let mut space = Control::new();
+     let mut control = RecvAncillaryBuffer::new(&mut space.0);
+-    let received = restarting(|| rustix::net::recvmsg(socket, &mut [IoSliceMut::new(buffer)], &mut control, RecvFlags::CMSG_CLOEXEC))?;
++    let received = restarting(|| rustix::net::recvmsg(socket, &mut [IoSliceMut::new(buffer)], &mut control, RECV_FLAGS))?;
++    // XNU leaves a truncated message's cmsg_len at its untruncated size,
++    // and rustix's drain (run by the buffer's drop too) trusts it and
++    // slices past the buffer. Skip both: whatever descriptors did arrive
++    // stay open, leaked, on a connection that is unusable anyway.
++    #[cfg(target_os = "macos")]
++    if received.flags.contains(ReturnFlags::CTRUNC) {
++        std::mem::forget(control);
++        return Err(io::Error::new(io::ErrorKind::InvalidData, "the peer sent more descriptors than one receive carries"));
++    }
+     // Each SCM_RIGHTS payload is descriptors the kernel just installed in
+     // this process, owned here; credentials and anything else are let go.
+     let arrived: Vec<OwnedFd> = control.drain().filter_map(|message| match message {
+@@ -95,6 +120,12 @@
+     if received.flags.contains(ReturnFlags::CTRUNC) {
+         return Err(io::Error::new(io::ErrorKind::InvalidData, "the peer sent more descriptors than one receive carries"));
+     }
++    // macOS has no `MSG_CMSG_CLOEXEC`: mark each one here. A fork on
++    // another thread between the receive and this can still inherit them.
++    #[cfg(target_os = "macos")]
++    for fd in &arrived {
++        rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC)?;
++    }
+     fds.extend(arrived);
+     Ok(received.bytes)
+ }
+@@ -160,11 +191,28 @@
+ 
+     /// Credentials beside the descriptors overflow the control buffer, as
+     /// a peer sending too many descriptors would.
++    #[cfg(target_os = "linux")]
+     #[test]
+     fn truncated_descriptors_are_an_error_and_none_is_kept() {
+         let (ours, theirs) = UnixStream::pair().unwrap();
+         rustix::net::sockopt::set_socket_passcred(&theirs, true).unwrap();
+         send_all(&ours, b"x", &[ours.as_fd(); MAX_FDS]).unwrap();
++        let mut fds = Vec::new();
++        assert_eq!(receive(&theirs, &mut [0; 8], &mut fds).unwrap_err().kind(), io::ErrorKind::InvalidData);
++        assert!(fds.is_empty());
++    }
++
++    /// macOS has no SO_PASSCRED: a raw send of more descriptors than
++    /// [`MAX_FDS`] overflows the control buffer instead.
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn truncated_descriptors_are_an_error_and_none_is_kept() {
++        let (ours, theirs) = UnixStream::pair().unwrap();
++        let many = [ours.as_fd(); 2 * MAX_FDS];
++        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2 * MAX_FDS))];
++        let mut control = SendAncillaryBuffer::new(&mut space);
++        assert!(control.push(SendAncillaryMessage::ScmRights(&many)));
++        rustix::net::sendmsg(&ours, &[IoSlice::new(b"x")], &mut control, SendFlags::empty()).unwrap();
+         let mut fds = Vec::new();
+         assert_eq!(receive(&theirs, &mut [0; 8], &mut fds).unwrap_err().kind(), io::ErrorKind::InvalidData);
+         assert!(fds.is_empty());
+diff --color -ruN a/crates/romacs-record/src/region.rs b/crates/romacs-record/src/region.rs
+--- a/crates/romacs-record/src/region.rs	2026-12-10 18:47:56
++++ b/crates/romacs-record/src/region.rs	2026-12-10 18:47:56
+@@ -18,7 +18,6 @@
+ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+ 
+ use memmap2::{MmapOptions, MmapRaw};
+-use rustix::fs::{MemfdFlags, SealFlags};
+ 
+ use crate::{Error, Reader, Writer};
+ 
+@@ -39,8 +38,80 @@
+ }
+ 
+ const ALIGN: u64 = 8;
+-const SEALS: SealFlags = SealFlags::SHRINK.union(SealFlags::GROW).union(SealFlags::SEAL);
+ 
++/// A shared file of a fixed size: what the region lives in.
++#[cfg(target_os = "linux")]
++mod fixed {
++    use std::io;
++    use std::os::fd::{BorrowedFd, OwnedFd};
++
++    use rustix::fs::{MemfdFlags, SealFlags};
++
++    const SEALS: SealFlags = SealFlags::SHRINK.union(SealFlags::GROW).union(SealFlags::SEAL);
++
++    /// A memfd of CAPACITY zeroed bytes, sealed against resizing.
++    pub(super) fn create(capacity: usize) -> io::Result<OwnedFd> {
++        let fd = rustix::fs::memfd_create(c"romacs-region", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
++        std::fs::File::from(fd.try_clone()?).set_len(capacity as u64)?;
++        rustix::fs::fcntl_add_seals(&fd, SEALS)?;
++        Ok(fd)
++    }
++
++    /// Whether FD can never be resized.
++    pub(super) fn is_fixed(fd: BorrowedFd<'_>) -> bool {
++        let needed = SealFlags::SHRINK | SealFlags::GROW;
++        rustix::fs::fcntl_get_seals(fd).is_ok_and(|seals| seals.contains(needed))
++    }
++
++    #[cfg(test)]
++    pub(super) fn resizable() -> OwnedFd {
++        let fd = rustix::fs::memfd_create(c"unsealed", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap();
++        std::fs::File::from(fd.try_clone().unwrap()).set_len(4096).unwrap();
++        fd
++    }
++}
++
++/// macOS has no memfd or seals. A POSIX shared memory object stands in:
++/// XNU fixes its size at the first ftruncate and refuses every later one,
++/// so it cannot shrink or grow, which is what the seals promise.
++#[cfg(target_os = "macos")]
++mod fixed {
++    use std::io;
++    use std::os::fd::{BorrowedFd, OwnedFd};
++    use std::sync::atomic::{AtomicU32, Ordering};
++
++    use rustix::fs::{FileType, Mode};
++    use rustix::shm::OFlags;
++
++    /// A shared memory object of CAPACITY zeroed bytes (XNU rounds the size
++    /// up to a page), unlinked at once so only descriptors reach it.
++    pub(super) fn create(capacity: usize) -> io::Result<OwnedFd> {
++        static NEXT: AtomicU32 = AtomicU32::new(0);
++        // PSHMNAMLEN is 31: "/rr-" + pid + counter fits.
++        let name = format!("/rr-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
++        let fd = rustix::shm::open(name.as_str(), OFlags::CREATE | OFlags::EXCL | OFlags::RDWR, Mode::RUSR | Mode::WUSR)?;
++        rustix::shm::unlink(name.as_str())?;
++        rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
++        rustix::fs::ftruncate(&fd, capacity as u64)?;
++        Ok(fd)
++    }
++
++    /// Whether FD is a shared memory object, whose size never changes
++    /// once set. XNU reports one with no file type bits.
++    pub(super) fn is_fixed(fd: BorrowedFd<'_>) -> bool {
++        rustix::fs::fstat(fd).is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Unknown)
++    }
++
++    #[cfg(test)]
++    pub(super) fn resizable() -> OwnedFd {
++        let path = std::env::temp_dir().join(format!("romacs-resizable-{}", std::process::id()));
++        let file = std::fs::File::options().create(true).truncate(true).read(true).write(true).open(&path).unwrap();
++        std::fs::remove_file(path).unwrap();
++        file.set_len(4096).unwrap();
++        file.into()
++    }
++}
++
+ /// Which bytes of a region of CAPACITY are in use: spans allocated in a
+ /// ring and freed in any order. Pure bookkeeping, no memory.
+ struct Ring {
+@@ -132,9 +203,7 @@
+         if capacity == 0 || !(capacity as u64).is_multiple_of(ALIGN) {
+             return Err(io::Error::new(io::ErrorKind::InvalidInput, "region capacity must be a positive multiple of 8"));
+         }
+-        let fd = rustix::fs::memfd_create(c"romacs-region", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
+-        std::fs::File::from(fd.try_clone()?).set_len(capacity as u64)?;
+-        rustix::fs::fcntl_add_seals(&fd, SEALS)?;
++        let fd = fixed::create(capacity)?;
+         let map = Mapping::new(fd.as_fd(), capacity, true)?;
+         Ok(Self { fd, map, ring: Ring { capacity: capacity as u64, head: 0, live: VecDeque::new() } })
+     }
+@@ -189,8 +258,7 @@
+     /// `PermissionDenied` for an unsealed descriptor, `InvalidData` for an
+     /// empty one, or the system's refusal to map it.
+     pub fn open(fd: BorrowedFd<'_>) -> io::Result<Self> {
+-        let needed = SealFlags::SHRINK | SealFlags::GROW;
+-        if rustix::fs::fcntl_get_seals(fd).map_or(true, |seals| !seals.contains(needed)) {
++        if !fixed::is_fixed(fd) {
+             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "region descriptor is not sealed against resizing"));
+         }
+         let len = usize::try_from(std::fs::File::from(fd.try_clone_to_owned()?).metadata()?.len()).map_err(io::Error::other)?;
+@@ -245,12 +313,14 @@
+ 
+     #[test]
+     fn a_span_outside_the_region_is_refused() {
+-        let writer = RegionWriter::create(4096).unwrap();
++        // XNU rounds a shared memory object up to its 16 KiB page.
++        const SIZE: u64 = if cfg!(target_os = "macos") { 16384 } else { 4096 };
++        let writer = RegionWriter::create(SIZE as usize).unwrap();
+         let reader = RegionReader::open(writer.fd()).unwrap();
+-        for span in [Span { offset: 4096, len: 1 }, Span { offset: 0, len: 4097 }, Span { offset: u64::MAX, len: 2 }] {
++        for span in [Span { offset: SIZE, len: 1 }, Span { offset: 0, len: SIZE + 1 }, Span { offset: u64::MAX, len: 2 }] {
+             assert_eq!(reader.copy(span), Err(Error::Span(span)));
+         }
+-        assert_eq!(reader.copy(Span { offset: 4096, len: 0 }), Ok(vec![]));
++        assert_eq!(reader.copy(Span { offset: SIZE, len: 0 }), Ok(vec![]));
+     }
+ 
+     #[test]
+@@ -263,8 +333,7 @@
+ 
+     #[test]
+     fn an_unsealed_descriptor_is_refused() {
+-        let fd = rustix::fs::memfd_create(c"unsealed", MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).unwrap();
+-        std::fs::File::from(fd.try_clone().unwrap()).set_len(4096).unwrap();
++        let fd = fixed::resizable();
+         assert_eq!(RegionReader::open(fd.as_fd()).err().map(|e| e.kind()), Some(io::ErrorKind::PermissionDenied));
+     }
+ 
+diff --color -ruN a/crates/romacs-remote/src/client/mod.rs b/crates/romacs-remote/src/client/mod.rs
+--- a/crates/romacs-remote/src/client/mod.rs	2026-12-10 18:47:56
++++ b/crates/romacs-remote/src/client/mod.rs	2026-12-10 18:47:56
+@@ -524,9 +524,22 @@
+     }
+ }
+ 
++#[cfg(target_os = "linux")]
+ fn make_cloexec_pipe() -> Result<(OwnedFd, OwnedFd), RpcError> {
+     rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+         .map_err(|e| RpcError::from_io(&io::Error::from(e)))
++}
++
++/// macOS has no pipe2: pipe(2), then close-on-exec on both ends. A fork on
++/// another thread in between can inherit them.
++#[cfg(not(target_os = "linux"))]
++fn make_cloexec_pipe() -> Result<(OwnedFd, OwnedFd), RpcError> {
++    let ends = rustix::pipe::pipe().and_then(|(r, w)| {
++        rustix::io::fcntl_setfd(&r, rustix::io::FdFlags::CLOEXEC)?;
++        rustix::io::fcntl_setfd(&w, rustix::io::FdFlags::CLOEXEC)?;
++        Ok((r, w))
++    });
++    ends.map_err(|e| RpcError::from_io(&io::Error::from(e)))
+ }
+ 
+ fn spawn_stdin_forwarder(conn: Arc<RemoteConn>, proc_id: u64, in_r: OwnedFd) {
+diff --color -ruN a/crates/romacs-remote/src/client/transport.rs b/crates/romacs-remote/src/client/transport.rs
+--- a/crates/romacs-remote/src/client/transport.rs	2026-12-10 18:47:56
++++ b/crates/romacs-remote/src/client/transport.rs	2026-12-10 18:47:56
+@@ -138,10 +138,8 @@
+     cache_ttl: Duration,
+     event_sink: EventSink,
+ ) -> Result<Arc<RemoteConn>, RpcError> {
+-    let (c2s_r, c2s_w) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+-        .map_err(|e| RpcError::from_io(&io::Error::from(e)))?;
+-    let (s2c_r, s2c_w) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
+-        .map_err(|e| RpcError::from_io(&io::Error::from(e)))?;
++    let (c2s_r, c2s_w) = super::make_cloexec_pipe()?;
++    let (s2c_r, s2c_w) = super::make_cloexec_pipe()?;
+     let _ = thread::Builder::new().name("romacs-remote-mock".into()).spawn(move || {
+         let _ = crate::server::serve_stream(File::from(c2s_r), File::from(s2c_w), 1);
+     });
+diff --color -ruN a/crates/romacs-remote/src/lib.rs b/crates/romacs-remote/src/lib.rs
+--- a/crates/romacs-remote/src/lib.rs	2026-12-10 18:47:56
++++ b/crates/romacs-remote/src/lib.rs	2026-12-10 18:47:56
+@@ -11,6 +11,10 @@
+ #![expect(clippy::cast_possible_truncation, reason = "bounded lengths, microsecond RTTs, and line counts fit target integer widths")]
+ 
+ pub mod client;
++// The agent side waits on pidfds, watches with inotify and checks peers
++// with SO_PEERCRED: Linux-only. Off Linux this machine is a client of a
++// remote Linux agent, and `server_off.rs` refuses to serve.
++#[cfg_attr(not(target_os = "linux"), path = "server_off.rs")]
+ pub mod server;
+ 
+ /// Zero-dependency Python 3 fallback agent speaking `RMTR` (`Codec::Json`).
+diff --color -ruN a/crates/romacs-remote/src/server_off.rs b/crates/romacs-remote/src/server_off.rs
+--- a/crates/romacs-remote/src/server_off.rs	1969-12-31 16:00:00
++++ b/crates/romacs-remote/src/server_off.rs	2026-12-10 18:47:56
+@@ -0,0 +1,38 @@
++//! The remote agent off Linux: every entry point refuses.
++
++use std::io::{Read, Write};
++
++const UNSUPPORTED: &str = "the romacs-remote agent is Linux-only (pidfds, inotify, SO_PEERCRED)";
++
++/// # Errors
++/// Always: the agent is Linux-only.
++pub fn serve_stream<R, W>(_reader: R, _writer: W, _daemon_epoch: u64) -> Result<(), String>
++where
++    R: Read + Send + 'static,
++    W: Write + Send + 'static,
++{
++    Err(UNSUPPORTED.into())
++}
++
++pub mod daemon {
++    use std::os::unix::net::UnixStream;
++    use std::path::{Path, PathBuf};
++
++    use super::UNSUPPORTED;
++
++    /// Where the Linux agent's daemon listens; never bound here.
++    pub fn default_socket_path() -> PathBuf {
++        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
++            PathBuf::from(dir).join("romacs/remote.sock")
++        } else {
++            let uid = rustix::process::getuid().as_raw();
++            PathBuf::from(format!("/tmp/romacs-remote-{uid}/remote.sock"))
++        }
++    }
++
++    pub fn run_daemon(_socket_path: &Path) -> Result<(), String> { Err(UNSUPPORTED.into()) }
++    pub fn connect_or_start(_socket_path: &Path) -> Result<UnixStream, String> { Err(UNSUPPORTED.into()) }
++    pub fn attach_or_start(_socket_path: &Path) -> Result<(), String> { Err(UNSUPPORTED.into()) }
++    pub fn ensure_tailscale_daemon(_bind_ip: Option<&str>, _port: u16) -> Result<(), String> { Err(UNSUPPORTED.into()) }
++    pub fn run_tailscale_direct(_bind_ip: Option<&str>, _port: u16) -> Result<(), String> { Err(UNSUPPORTED.into()) }
++}
+diff --color -ruN a/crates/romacs-vm/build.rs b/crates/romacs-vm/build.rs
+--- a/crates/romacs-vm/build.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/build.rs	2026-12-10 18:47:57
+@@ -828,7 +828,10 @@
+ /// directory assumes the tree compiled into it only when the list names it (host.rs,
+ /// `in_build_target`); one carried into another build's directory finds another list.
+ fn name_build_tree(root: &Path, out: &Path) {
+-    let (Some(profile), Some(tree)) = (out.ancestors().nth(3), root.parent().and_then(Path::parent)) else { return };
++    // OUT is PROFILE/build/PKG-HASH/out, or PROFILE/build/PKG/HASH/out from
++    // newer Cargo's build-dir layout: PROFILE holds the `build` directory.
++    let profile = out.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "build")).and_then(Path::parent);
++    let (Some(profile), Some(tree)) = (profile, root.parent().and_then(Path::parent)) else { return };
+     let (list, line) = (profile.join("romacs-build-trees"), tree.display().to_string());
+     let known = fs::read_to_string(&list).unwrap_or_default();
+     if !known.lines().any(|known| known == line) {
+diff --color -ruN a/crates/romacs-vm/src/agent_log/rows.rs b/crates/romacs-vm/src/agent_log/rows.rs
+--- a/crates/romacs-vm/src/agent_log/rows.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/agent_log/rows.rs	2026-12-10 18:47:57
+@@ -99,7 +99,11 @@
+ 
+ /// Open `root` as a directory fd, or `None` when `root` does not exist.
+ fn open_root(root: &Path) -> io::Result<Option<OwnedFd>> {
++    #[cfg(target_os = "linux")]
+     let flags = rustix::fs::OFlags::PATH | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC;
++    // No O_PATH on macOS: a read-only directory descriptor.
++    #[cfg(not(target_os = "linux"))]
++    let flags = rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC;
+     // HOST(rustix::file, acquisition): open agent state root directory for relative statx and reads
+     match rustix::fs::open(root, flags, rustix::fs::Mode::empty()) {
+         Ok(fd) => Ok(Some(fd)),
+@@ -108,17 +112,31 @@
+     }
+ }
+ 
++#[cfg(not(target_os = "linux"))]
++fn stat_at(dir: impl std::os::fd::AsFd, rel: impl rustix::path::Arg) -> Option<rustix::fs::Stat> {
++    // No statx on macOS: fstatat gives the same fields.
++    rustix::fs::statat(dir, rel, rustix::fs::AtFlags::empty()).ok()
++}
++
+ /// Read the `mtime` of `rel` under `root_fd` using `statx`, or `None` if absent.
+ fn statx_mtime(root_fd: &OwnedFd, rel: &str) -> Option<Stamp> {
+     // HOST(rustix::file, pure): read session metadata mtime without opening the file
+-    let st = rustix::fs::statx(root_fd, rel, rustix::fs::AtFlags::empty(), rustix::fs::StatxFlags::MTIME).ok()?;
+-    Some((st.stx_mtime.tv_sec, i64::from(st.stx_mtime.tv_nsec)))
++    #[cfg(target_os = "linux")]
++    {
++        let st = rustix::fs::statx(root_fd, rel, rustix::fs::AtFlags::empty(), rustix::fs::StatxFlags::MTIME).ok()?;
++        Some((st.stx_mtime.tv_sec, i64::from(st.stx_mtime.tv_nsec)))
++    }
++    #[cfg(not(target_os = "linux"))]
++    { let st = stat_at(root_fd, rel)?; Some((st.st_mtime, st.st_mtime_nsec)) }
+ }
+ 
+ /// Whether `rel` exists under `root_fd`.
+ fn statx_exists(root_fd: &OwnedFd, rel: &str) -> bool {
+     // HOST(rustix::file, pure): check presence of session marker file without opening it
+-    rustix::fs::statx(root_fd, rel, rustix::fs::AtFlags::empty(), rustix::fs::StatxFlags::TYPE).is_ok()
++    #[cfg(target_os = "linux")]
++    { rustix::fs::statx(root_fd, rel, rustix::fs::AtFlags::empty(), rustix::fs::StatxFlags::TYPE).is_ok() }
++    #[cfg(not(target_os = "linux"))]
++    { stat_at(root_fd, rel).is_some() }
+ }
+ 
+ /// Read raw bytes of `rel` under `root_fd` into `buf`, returning true on success.
+@@ -634,10 +652,15 @@
+ 
+ /// Read `(mtime, ino, size)` of `rel` under `root_fd` in one `statx` call.
+ fn statx_meta(root_fd: &OwnedFd, rel: &str) -> Option<(Stamp, u64, u64)> {
+-    let mask = rustix::fs::StatxFlags::MTIME | rustix::fs::StatxFlags::INO | rustix::fs::StatxFlags::SIZE;
+-    // HOST(rustix::file, pure): read session metadata mtime, inode and size without opening the file
+-    let st = rustix::fs::statx(root_fd, rel, rustix::fs::AtFlags::empty(), mask).ok()?;
+-    Some(((st.stx_mtime.tv_sec, i64::from(st.stx_mtime.tv_nsec)), st.stx_ino, st.stx_size))
++    #[cfg(target_os = "linux")]
++    {
++        let mask = rustix::fs::StatxFlags::MTIME | rustix::fs::StatxFlags::INO | rustix::fs::StatxFlags::SIZE;
++        // HOST(rustix::file, pure): read session metadata mtime, inode and size without opening the file
++        let st = rustix::fs::statx(root_fd, rel, rustix::fs::AtFlags::empty(), mask).ok()?;
++        Some(((st.stx_mtime.tv_sec, i64::from(st.stx_mtime.tv_nsec)), st.stx_ino, st.stx_size))
++    }
++    #[cfg(not(target_os = "linux"))]
++    { let st = stat_at(root_fd, rel)?; Some(((st.st_mtime, st.st_mtime_nsec), st.st_ino, st.st_size as u64)) }
+ }
+ 
+ const WATCHED_SUFFIXES: [&str; 6] = [
+diff --color -ruN a/crates/romacs-vm/src/agent_log/transcripts.rs b/crates/romacs-vm/src/agent_log/transcripts.rs
+--- a/crates/romacs-vm/src/agent_log/transcripts.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/agent_log/transcripts.rs	2026-12-10 18:47:57
+@@ -79,10 +79,19 @@
+ 
+ #[expect(clippy::cast_precision_loss, reason = "Unix epoch timestamps fit in f64 with sub-microsecond precision")]
+ fn statx_size_mtime(path: &Path) -> Option<(u64, f64)> {
+-    let mask = rustix::fs::StatxFlags::SIZE | rustix::fs::StatxFlags::MTIME;
+-    // HOST(rustix::file, pure): read transcript file size and mtime without opening it
+-    let st = rustix::fs::statx(rustix::fs::CWD, path, rustix::fs::AtFlags::empty(), mask).ok()?;
+-    Some((st.stx_size, st.stx_mtime.tv_sec as f64 + f64::from(st.stx_mtime.tv_nsec) * 1e-9))
++    #[cfg(target_os = "linux")]
++    {
++        let mask = rustix::fs::StatxFlags::SIZE | rustix::fs::StatxFlags::MTIME;
++        // HOST(rustix::file, pure): read transcript file size and mtime without opening it
++        let st = rustix::fs::statx(rustix::fs::CWD, path, rustix::fs::AtFlags::empty(), mask).ok()?;
++        Some((st.stx_size, st.stx_mtime.tv_sec as f64 + f64::from(st.stx_mtime.tv_nsec) * 1e-9))
++    }
++    // No statx on macOS: stat gives the same fields.
++    #[cfg(not(target_os = "linux"))]
++    {
++        let st = rustix::fs::stat(path).ok()?;
++        Some((st.st_size as u64, st.st_mtime as f64 + st.st_mtime_nsec as f64 * 1e-9))
++    }
+ }
+ 
+ fn is_claude_name(name: &str) -> bool {
+diff --color -ruN a/crates/romacs-vm/src/file_watch/inotify.rs b/crates/romacs-vm/src/file_watch/inotify.rs
+--- a/crates/romacs-vm/src/file_watch/inotify.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/file_watch/inotify.rs	2026-12-10 18:47:57
+@@ -191,12 +191,11 @@
+         }
+         let inotify = crate::host::inotify_init()?;
+         let inotify_raw = inotify.as_raw_fd();
+-        let main_wake = std::fs::File::from(crate::host::eventfd()?);
+-        // HOST(pure): in-process: a duplicate in this process's own descriptor table
+-        let main_wake_tx = main_wake.try_clone()?;
+-        let ctrl_wake = std::fs::File::from(crate::host::eventfd()?);
+-        // HOST(pure): in-process: a duplicate in this process's own descriptor table
+-        let ctrl_read = ctrl_wake.try_clone()?;
++        // Each an eventfd and its duplicate (`host::wake_pair`).
++        let (main_wake, main_wake_tx) = crate::host::wake_pair()?;
++        let (main_wake, main_wake_tx) = (std::fs::File::from(main_wake), std::fs::File::from(main_wake_tx));
++        let (ctrl_read, ctrl_wake) = crate::host::wake_pair()?;
++        let (ctrl_read, ctrl_wake) = (std::fs::File::from(ctrl_read), std::fs::File::from(ctrl_wake));
+         let state = Arc::new(State {
+             inner: Mutex::new(Shared {
+                 inotify,
+diff --color -ruN a/crates/romacs-vm/src/forwarded.rs b/crates/romacs-vm/src/forwarded.rs
+--- a/crates/romacs-vm/src/forwarded.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/forwarded.rs	2026-12-10 18:47:57
+@@ -80,7 +80,11 @@
+ }
+ 
+ /// EMACS_CONFIGURATION: this host's triple in config.guess's spelling.
+-const HOST_CONFIGURATION: &str = if cfg!(target_arch = "x86_64") {
++const HOST_CONFIGURATION: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
++    "aarch64-apple-darwin"
++} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
++    "x86_64-apple-darwin"
++} else if cfg!(target_arch = "x86_64") {
+     "x86_64-pc-linux-gnu"
+ } else if cfg!(target_arch = "aarch64") {
+     "aarch64-unknown-linux-gnu"
+@@ -599,7 +603,7 @@
+     CVariable { name: "minibuffer-local-map", gnu: "keymap.c:3362", kind: Kind::Lisp(Init::List(&[Init::Symbol("keymap")])) },
+     // Census (first failure of a file at 6eb76ddc, WARM and COLD counts):
+     // 19/19 files.
+-    CVariable { name: "system-type", gnu: "emacs.c:3500", kind: Kind::Lisp(Init::Symbol("gnu/linux")) },
++    CVariable { name: "system-type", gnu: "emacs.c:3500", kind: Kind::Lisp(Init::Symbol(if cfg!(target_os = "macos") { "darwin" } else { "gnu/linux" })) },
+     CVariable { name: "system-name", gnu: "editfns.c:4858", kind: Kind::Lisp(Init::SystemName) },
+     // GNU expands "../" against the build-time PATH_DUMPLOADSEARCH's first
+     // entry (the source lisp directory). Preserve that build source root,
+diff --color -ruN a/crates/romacs-vm/src/frozen.rs b/crates/romacs-vm/src/frozen.rs
+--- a/crates/romacs-vm/src/frozen.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/frozen.rs	2026-12-10 18:47:58
+@@ -101,8 +101,9 @@
+         }
+     }
+     /// BYTES as a backing: a sealed memfd from a page up, else inline.
++    /// macOS has no sealable memfd: its bytes stay inline at every size.
+     pub(crate) fn new(bytes: Vec<u8>) -> std::io::Result<Self> {
+-        if bytes.len() >= INLINE_LIMIT {
++        if cfg!(target_os = "linux") && bytes.len() >= INLINE_LIMIT {
+             Ok(Backing::Sealed(Arc::new(crate::host::sealed_memfd(&bytes)?)))
+         } else {
+             Ok(Backing::Inline(Arc::new(bytes)))
+diff --color -ruN a/crates/romacs-vm/src/host/clock.rs b/crates/romacs-vm/src/host/clock.rs
+--- a/crates/romacs-vm/src/host/clock.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/clock.rs	2026-12-10 18:47:57
+@@ -7,6 +7,7 @@
+ use std::path::Path;
+ use std::time::{Duration, Instant, SystemTime};
+ 
++#[cfg(target_os = "linux")]
+ use super::os;
+ use super::record::{Fact, building, capturing, gate, p_read, pinned_clock, pinned_seed};
+ use super::sys;
+@@ -159,7 +160,12 @@
+ // HOST(pure): a clock, a meter or entropy: a query
+ pub fn boot_clock() -> Option<Duration> {
+     crate::host_calls::counted("boot-clock", || {
++        #[cfg(target_os = "linux")]
+         let t = rustix::time::clock_gettime_dynamic(rustix::time::DynamicClockId::Boottime).ok()?;
++        // XNU's CLOCK_MONOTONIC counts from boot and keeps counting asleep:
++        // what CLOCK_BOOTTIME is on Linux.
++        #[cfg(target_os = "macos")]
++        let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+         Some(Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+     })
+ }
+@@ -170,9 +176,14 @@
+ pub fn memory_info() -> Option<[u64; 4]> {
+     p_read(Fact::Machine, "memory-info".into());
+     crate::host_calls::counted("memory-info", || {
+-        let si = rustix::system::sysinfo();
+-        let unit = u64::from(si.mem_unit);
+-        Some([si.totalram as u64 * unit, si.freeram as u64 * unit, si.totalswap as u64 * unit, si.freeswap as u64 * unit])
++        #[cfg(target_os = "linux")]
++        {
++            let si = rustix::system::sysinfo();
++            let unit = u64::from(si.mem_unit);
++            Some([si.totalram as u64 * unit, si.freeram as u64 * unit, si.totalswap as u64 * unit, si.freeswap as u64 * unit])
++        }
++        #[cfg(target_os = "macos")]
++        { sys::memory_info() }
+     })
+ }
+ 
+@@ -182,7 +193,10 @@
+ pub fn load_average() -> Option<Vec<f64>> {
+     p_read(Fact::Machine, "load-average".into());
+     crate::host_calls::counted("load-average", || {
+-        Some(rustix::system::sysinfo().loads.iter().map(|&load| load as f64 / 65536.0).collect())
++        #[cfg(target_os = "linux")]
++        { Some(rustix::system::sysinfo().loads.iter().map(|&load| load as f64 / 65536.0).collect()) }
++        #[cfg(target_os = "macos")]
++        { sys::load_average() }
+     })
+ }
+ 
+@@ -289,7 +303,11 @@
+     // A thread allowed only one CPU shares it with the sampler, which
+     // never sees it there: for it, runnable has to stand for running.
+     // Read once: an affinity changed later takes a profiler restart.
++    #[cfg(target_os = "linux")]
+     let alone = rustix::thread::sched_getaffinity(None).map_err(os)?.count() == 1;
++    // No affinity on macOS: every thread may run on every processor.
++    #[cfg(not(target_os = "linux"))]
++    let alone = false;
+     let stat = File::open("/proc/thread-self/stat")?;
+     // stat's third field, after the parenthesized command name.
+     let runnable = move || {
+diff --color -ruN a/crates/romacs-vm/src/host/fs.rs b/crates/romacs-vm/src/host/fs.rs
+--- a/crates/romacs-vm/src/host/fs.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/fs.rs	2026-12-10 18:47:57
+@@ -452,7 +452,7 @@
+ // HOST(pure): a stat, a listing or a path query
+ pub fn access(path: &CStr, mode: i32, ids: Ids) -> io::Result<()> {
+     let flags = match ids { Ids::Effective => rustix::fs::AtFlags::EACCESS, Ids::Real => rustix::fs::AtFlags::empty() };
+-    let access = || rustix::fs::accessat(rustix::fs::CWD, path, rustix::fs::Access::from_bits_retain(mode as u32), flags).map_err(os);
++    let access = || rustix::fs::accessat(rustix::fs::CWD, path, rustix::fs::Access::from_bits_retain(mode as _), flags).map_err(os);
+     let result = crate::host_calls::counted("access", access);
+     if building() {
+         let observed = match &result { Ok(()) => json!("ok"), Err(e) => errno(e) };
+@@ -546,9 +546,24 @@
+     use rustix::fs::OFlags;
+     let name = path_c_string(directory)?;
+     let fd = rustix::fs::open(&*name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, rustix::fs::Mode::empty()).map_err(os)?;
+-    rustix::fs::ioctl_getflags(&fd).map(|flags| flags.bits()).map_err(os)
++    #[cfg(target_os = "linux")]
++    { rustix::fs::ioctl_getflags(&fd).map(|flags| flags.bits()).map_err(os) }
++    #[cfg(not(target_os = "linux"))]
++    { drop(fd); Err(io::Error::new(io::ErrorKind::Unsupported, "inode flags (FS_IOC_GETFLAGS) are Linux-only")) }
+ }
+ 
++/// Whether the volume DIRECTORY is on tells letter cases apart
++/// (pathconf _PC_CASE_SENSITIVE). A keyed probe.
++// HOST(pure): a stat, a listing or a path query
++#[cfg(target_os = "macos")]
++pub fn case_sensitive(directory: &Path) -> io::Result<bool> {
++    let result = crate::host_calls::counted("case-sensitive", || path_c_string(directory).and_then(|name| sys::case_sensitive(&name)));
++    if building() {
++        probed("case-sensitive", directory, result.as_ref().map_or_else(errno, |f| json!(f)));
++    }
++    result
++}
++
+ fn path_c_string(path: &Path) -> io::Result<std::ffi::CString> {
+     std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+ }
+@@ -584,11 +599,18 @@
+ /// copy_file_range until it stops. False leaves the rest to read+write.
+ // HOST(escape): changes an output file's content
+ pub fn clone_file(dest: &File, source: &Input) -> bool {
+-    if rustix::fs::ioctl_ficlone(dest, &source.0).is_ok() {
+-        return true;
++    #[cfg(target_os = "linux")]
++    {
++        if rustix::fs::ioctl_ficlone(dest, &source.0).is_ok() {
++            return true;
++        }
++        const COPY_MAX: usize = (isize::MAX as usize) >> 30 << 30;
++        while rustix::fs::copy_file_range(&source.0, None, dest, None, COPY_MAX).is_ok_and(|n| n > 0) {}
+     }
+-    const COPY_MAX: usize = (isize::MAX as usize) >> 30 << 30;
+-    while rustix::fs::copy_file_range(&source.0, None, dest, None, COPY_MAX).is_ok_and(|n| n > 0) {}
++    // macOS clones by path (clonefile), not between open descriptors:
++    // read+write does the copy.
++    #[cfg(not(target_os = "linux"))]
++    let _ = (dest, source);
+     false
+ }
+ 
+@@ -727,10 +749,23 @@
+ }
+ 
+ // File notification (`prim/leaf/inotify.rs`): GNU inotify.c's one
+-// instance per Emacs, whose descriptor the keyboard waits poll.
++// instance per Emacs, whose descriptor the keyboard waits poll. Linux
++// only: off Linux each call refuses, as GNU has no inotify there.
+ 
++#[cfg(not(target_os = "linux"))]
++fn no_inotify() -> io::Error { io::Error::new(io::ErrorKind::Unsupported, "inotify is Linux-only") }
++#[cfg(not(target_os = "linux"))]
++pub fn inotify_init() -> io::Result<OwnedFd> { Err(no_inotify()) }
++#[cfg(not(target_os = "linux"))]
++pub fn inotify_add_watch(_fd: std::os::fd::BorrowedFd<'_>, _path: &CStr, _mask: u32) -> io::Result<i32> { Err(no_inotify()) }
++#[cfg(not(target_os = "linux"))]
++pub fn inotify_rm_watch(_fd: std::os::fd::BorrowedFd<'_>, _wd: i32) -> io::Result<()> { Err(no_inotify()) }
++#[cfg(not(target_os = "linux"))]
++pub fn inotify_read(_fd: std::os::fd::BorrowedFd<'_>) -> io::Result<Vec<u8>> { Err(no_inotify()) }
++
+ /// inotify_init1(2), close-on-exec and nonblocking.
+ // HOST(acquisition): a file-notify descriptor or watch
++#[cfg(target_os = "linux")]
+ pub fn inotify_init() -> io::Result<OwnedFd> {
+     use rustix::fs::inotify::CreateFlags;
+     gate(|| "inotify".into())?;
+@@ -739,6 +774,7 @@
+ 
+ /// inotify_add_watch(2): PATH's watch descriptor on FD with MASK.
+ // HOST(acquisition): a file-notify descriptor or watch
++#[cfg(target_os = "linux")]
+ pub fn inotify_add_watch(fd: std::os::fd::BorrowedFd<'_>, path: &CStr, mask: u32) -> io::Result<i32> {
+     gate(|| format!("inotify watch {}", path.to_string_lossy()))?;
+     rustix::fs::inotify::add_watch(fd, path, rustix::fs::inotify::WatchFlags::from_bits_retain(mask)).map_err(os)
+@@ -746,6 +782,7 @@
+ 
+ /// inotify_rm_watch(2).
+ // HOST(escape): drops a watch: no inverse
++#[cfg(target_os = "linux")]
+ pub fn inotify_rm_watch(fd: std::os::fd::BorrowedFd<'_>, wd: i32) -> io::Result<()> {
+     rustix::fs::inotify::remove_watch(fd, wd).map_err(os)
+ }
+@@ -753,6 +790,7 @@
+ /// The `struct inotify_event' records queued on FD, as their bytes; none
+ /// when nothing is queued (FD is nonblocking).
+ // HOST(take): the queued file-notify events, nonblocking, consumed
++#[cfg(target_os = "linux")]
+ pub fn inotify_read(fd: std::os::fd::BorrowedFd<'_>) -> io::Result<Vec<u8>> {
+     let queued = rustix::io::ioctl_fionread(fd).map_err(os)?;
+     // One record at least, whatever FIONREAD said, so a read never fails
+diff --color -ruN a/crates/romacs-vm/src/host/inspect.rs b/crates/romacs-vm/src/host/inspect.rs
+--- a/crates/romacs-vm/src/host/inspect.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/inspect.rs	2026-12-10 18:47:57
+@@ -238,7 +238,10 @@
+     gate(|| "stall sampler".into())?;
+     let clock = sys::ThreadCpuClock::of_this_thread()?;
+     STALL_SAMPLE_CLOCK.store(i64::from(clock.0), Ordering::SeqCst);
++    #[cfg(target_os = "linux")]
+     STALL_SAMPLE_THREAD.store(rustix::thread::gettid().as_raw_nonzero().get(), Ordering::SeqCst);
++    #[cfg(target_os = "macos")]
++    STALL_SAMPLE_THREAD.store(super::sys::thread_id(), Ordering::SeqCst);
+     Ok(())
+ }
+ 
+@@ -370,7 +373,10 @@
+ 
+ /// The peer's uid, from the kernel's record of who connected.
+ fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+-    rustix::net::sockopt::socket_peercred(stream).ok().map(|credentials| credentials.uid.as_raw())
++    #[cfg(target_os = "linux")]
++    { rustix::net::sockopt::socket_peercred(stream).ok().map(|credentials| credentials.uid.as_raw()) }
++    #[cfg(target_os = "macos")]
++    { super::sys::peer_uid(std::os::fd::AsFd::as_fd(stream)) }
+ }
+ 
+ /// The client's line, within DEADLINE however slowly it comes.
+diff --color -ruN a/crates/romacs-vm/src/host/isolate.rs b/crates/romacs-vm/src/host/isolate.rs
+--- a/crates/romacs-vm/src/host/isolate.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/isolate.rs	2026-12-10 18:47:57
+@@ -26,9 +26,10 @@
+ /// buffer makes a send fail with `WouldBlock` rather than wait.
+ // HOST(acquisition): a pipe, socket pair, eventfd or pty: a descriptor made
+ pub fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
+-    use rustix::net::{AddressFamily, SocketFlags, SocketType};
+     gate(|| "socketpair".into())?;
+-    rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC | SocketFlags::NONBLOCK, None).map_err(os)
++    // macOS has no unix SOCK_SEQPACKET: it refuses with EPROTONOSUPPORT,
++    // and so isolate workers do not start there.
++    sys::socketpair(rustix::net::SocketType::SEQPACKET, true)
+ }
+ 
+ /// BYTES as one packet on SOCKET, with FD passed beside it (`SCM_RIGHTS`);
+@@ -49,7 +50,12 @@
+         control.push(SendAncillaryMessage::ScmRights(fds));
+     }
+     loop {
+-        match rustix::net::sendmsg(socket, &[io::IoSlice::new(bytes)], &mut control, SendFlags::NOSIGNAL) {
++        #[cfg(target_os = "linux")]
++        let flags = SendFlags::NOSIGNAL;
++        // No MSG_NOSIGNAL on macOS: SO_NOSIGPIPE on the socket.
++        #[cfg(not(target_os = "linux"))]
++        let flags = { rustix::net::sockopt::set_socket_nosigpipe(socket, true).map_err(os)?; SendFlags::empty() };
++        match rustix::net::sendmsg(socket, &[io::IoSlice::new(bytes)], &mut control, flags) {
+             Ok(_) => return Ok(()),
+             Err(rustix::io::Errno::INTR) => {}
+             Err(error) => return Err(os(error)),
+@@ -68,7 +74,11 @@
+     let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(8))];
+     let mut control = RecvAncillaryBuffer::new(&mut space);
+     let received = loop {
+-        match rustix::net::recvmsg(socket, &mut [io::IoSliceMut::new(&mut bytes)], &mut control, RecvFlags::CMSG_CLOEXEC) {
++        #[cfg(target_os = "linux")]
++        let flags = RecvFlags::CMSG_CLOEXEC;
++        #[cfg(not(target_os = "linux"))]
++        let flags = RecvFlags::empty();
++        match rustix::net::recvmsg(socket, &mut [io::IoSliceMut::new(&mut bytes)], &mut control, flags) {
+             Ok(received) => break received,
+             Err(rustix::io::Errno::INTR) => {}
+             Err(error) => return Err(os(error)),
+@@ -106,7 +116,10 @@
+ pub fn set_parent_death_signal(signal: i32) -> io::Result<()> {
+     gate(|| "pdeathsig".into())?;
+     let signal = rustix::process::Signal::from_named_raw(signal).ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+-    rustix::process::set_parent_process_death_signal(Some(signal)).map_err(os)
++    #[cfg(target_os = "linux")]
++    { rustix::process::set_parent_process_death_signal(Some(signal)).map_err(os) }
++    #[cfg(target_os = "macos")]
++    { sys::on_parent_exit(signal.as_raw()) }
+ }
+ 
+ // HOST(pure): a process, user or system query
+@@ -189,10 +202,9 @@
+ // HOST(acquisition): installs the SIGUSR1 and SIGTERM handlers and makes the wake pipe
+ pub fn catch_isolate_signals() -> io::Result<()> {
+     if WAKE_READ.load(Ordering::SeqCst) < 0 {
+-        use rustix::pipe::PipeFlags;
+         use std::os::fd::IntoRawFd;
+         gate(|| "isolate wake pipe".into())?;
+-        let (read, write) = rustix::pipe::pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).map_err(os)?;
++        let (read, write) = sys::pipe_cloexec(true)?;
+         // For the process's life: a handler may write to it at any time.
+         WAKE_WRITE.store(write.into_raw_fd(), Ordering::SeqCst);
+         WAKE_READ.store(read.into_raw_fd(), Ordering::SeqCst);
+@@ -341,13 +353,18 @@
+ /// caller (/proc/self/task): those a fork from the caller would lose.
+ // HOST(pure): reads /proc/self/task
+ pub fn other_threads() -> io::Result<Vec<i32>> {
+-    let (main, caller) = (std::process::id() as i32, rustix::thread::gettid().as_raw_nonzero().get());
+-    let mut others = Vec::new();
+-    for entry in std::fs::read_dir("/proc/self/task")? {
+-        let tid = entry?.file_name().to_string_lossy().parse::<i32>().map_err(io::Error::other)?;
+-        if tid != main && tid != caller { others.push(tid); }
++    #[cfg(not(target_os = "linux"))]
++    { Err(io::Error::new(io::ErrorKind::Unsupported, "listing a process's threads (/proc/self/task) is Linux-only")) }
++    #[cfg(target_os = "linux")]
++    {
++        let (main, caller) = (std::process::id() as i32, rustix::thread::gettid().as_raw_nonzero().get());
++        let mut others = Vec::new();
++        for entry in std::fs::read_dir("/proc/self/task")? {
++            let tid = entry?.file_name().to_string_lossy().parse::<i32>().map_err(io::Error::other)?;
++            if tid != main && tid != caller { others.push(tid); }
++        }
++        Ok(others)
+     }
+-    Ok(others)
+ }
+ 
+ /// fork(2) from a zygote isolate, which checked that no thread but the
+@@ -453,12 +470,27 @@
+ /// The calling thread's id.
+ // HOST(pure): a process, user or system query
+ pub fn thread_id() -> i32 {
+-    crate::host_calls::counted("tid", || rustix::thread::gettid().as_raw_nonzero().get())
++    #[cfg(target_os = "linux")]
++    { crate::host_calls::counted("tid", || rustix::thread::gettid().as_raw_nonzero().get()) }
++    #[cfg(not(target_os = "linux"))]
++    { crate::host_calls::counted("tid", sys::thread_id) }
+ }
+ 
++/// macOS has no affinity masks: every live thread may run on every
++/// online processor. TID is not checked for being alive.
++#[cfg(not(target_os = "linux"))]
++pub fn thread_affinity(_tid: i32) -> Option<(u32, u64)> {
++    use std::hash::{Hash, Hasher};
++    let count = u32::try_from(super::process::processors(super::process::Processors::Online)).ok()?;
++    let mut digest = std::collections::hash_map::DefaultHasher::new();
++    for _ in 0..count { true.hash(&mut digest); }
++    Some((count, digest.finish()))
++}
++
+ /// The processors thread TID may run on: how many, and a digest of which;
+ /// None once it is gone.
+ // HOST(pure): a process, user or system query
++#[cfg(target_os = "linux")]
+ pub fn thread_affinity(tid: i32) -> Option<(u32, u64)> {
+     use std::hash::{Hash, Hasher};
+     let cpus = rustix::thread::sched_getaffinity(rustix::process::Pid::from_raw(tid)).ok()?;
+diff --color -ruN a/crates/romacs-vm/src/host/process.rs b/crates/romacs-vm/src/host/process.rs
+--- a/crates/romacs-vm/src/host/process.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/process.rs	2026-12-10 18:47:57
+@@ -11,6 +11,7 @@
+ 
+ use super::blocking::blocking;
+ use super::env::LAUNCH_MARKERS;
++#[cfg(target_os = "linux")]
+ use super::fs::read_to_string;
+ use super::record::{
+     Fact, building, capturing, encoded, errno, gate, host_fact, is_baked_system_name, p_read, path_json, pinned_pid, record, sha256,
+@@ -73,7 +74,10 @@
+ /// thread then never outlives the session.
+ // HOST(escape): sets the kernel's death signal and may exit: a process attribute the host keeps
+ pub fn die_with_parent(parent: u32) {
++    #[cfg(target_os = "linux")]
+     let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
++    #[cfg(target_os = "macos")]
++    let _ = sys::on_parent_exit(libc::SIGTERM);
+     if std::os::unix::process::parent_id() != parent {
+         std::process::exit(1);
+     }
+@@ -113,7 +117,11 @@
+ pub fn set_thread_name(name: &str) -> io::Result<()> {
+     gate(|| "thread-name".into())?;
+     let name = std::ffi::CString::new(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+-    rustix::thread::set_name(&name).map_err(os)
++    #[cfg(target_os = "linux")]
++    { rustix::thread::set_name(&name).map_err(os) }
++    // macOS names only the calling thread, through pthread_setname_np.
++    #[cfg(target_os = "macos")]
++    { super::sys::set_thread_name(&name) }
+ }
+ 
+ // HOST(pure): a process, user or system query
+@@ -215,7 +223,11 @@
+ /// unsafe syscall. HOSTNAME and DNS are not consulted.
+ // HOST(pure): a process, user or system query
+ pub fn system_name() -> io::Result<String> {
++    #[cfg(target_os = "linux")]
+     let result = std::fs::read_to_string("/proc/sys/kernel/hostname");
++    // No /proc on macOS: uname(3)'s nodename, with the file's newline.
++    #[cfg(not(target_os = "linux"))]
++    let result = Ok::<_, io::Error>(format!("{}\n", rustix::system::uname().nodename().to_string_lossy()));
+     if building() {
+         if is_baked_system_name() && capturing() {
+             p_read(Fact::SystemName, "system-name".into());
+@@ -247,7 +259,11 @@
+ fn count_processors(set: Processors) -> u64 {
+     let name = match set {
+         Processors::Current => {
++            #[cfg(target_os = "linux")]
+             let count = rustix::thread::sched_getaffinity(None).map_or(0, |cpus| cpus.count());
++            // No affinity masks on macOS: the online processors are the current ones.
++            #[cfg(not(target_os = "linux"))]
++            let count = 0u32;
+             if count > 0 { return u64::from(count); }
+             libc::_SC_NPROCESSORS_ONLN
+         }
+@@ -330,13 +346,27 @@
+ // HOST(acquisition): a pidfd: a descriptor made
+ pub fn pidfd_open(pid: i32) -> Option<OwnedFd> {
+     gate(|| format!("pidfd {pid}")).ok()?;
+-    rustix::process::pidfd_open(rustix::process::Pid::from_raw(pid)?, rustix::process::PidfdFlags::empty()).ok()
++    #[cfg(target_os = "linux")]
++    { rustix::process::pidfd_open(rustix::process::Pid::from_raw(pid)?, rustix::process::PidfdFlags::empty()).ok() }
++    // No pidfds on macOS: callers fall back to polling waitpid.
++    #[cfg(not(target_os = "linux"))]
++    { let _ = pid; None }
+ }
+ 
+ /// The process umask, from /proc/self/status (GNU reads it once at
+ /// startup, fileio.c realmask).
+ // HOST(pure): a process, user or system query
++#[cfg(not(target_os = "linux"))]
+ pub fn umask() -> io::Result<u32> {
++    // No /proc on macOS: set and restore, as GNU's realmask does. Another
++    // thread creating a file in between gets 022.
++    let previous = rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o022));
++    rustix::process::umask(previous);
++    crate::host_calls::counted("umask", || Ok(previous.bits() as u32))
++}
++
++#[cfg(target_os = "linux")]
++pub fn umask() -> io::Result<u32> {
+     let status = read_to_string("/proc/self/status")?;
+     let mask = status.lines().find_map(|line| line.strip_prefix("Umask:")).and_then(|mask| u32::from_str_radix(mask.trim(), 8).ok())
+         .ok_or_else(|| io::Error::other("no Umask in /proc/self/status"));
+@@ -346,7 +376,7 @@
+ /// umask(2): replace the process's file mode creation mask with MASK.
+ // HOST(escape): the umask (`set-default-file-modes`)
+ pub fn set_umask(mask: u32) {
+-    rustix::process::umask(rustix::fs::Mode::from_raw_mode(mask));
++    rustix::process::umask(rustix::fs::Mode::from_raw_mode(mask as _));
+ }
+ 
+ /// Name this process NAME (the kernel keeps 15 bytes): its thread-group
+@@ -354,14 +384,18 @@
+ // HOST(escape): a name `ps` shows: others observe it
+ pub fn set_process_name(name: &str) -> io::Result<()> {
+     gate(|| "process-name".into())?;
+-    std::fs::write("/proc/self/comm", name)
++    #[cfg(target_os = "linux")]
++    { std::fs::write("/proc/self/comm", name) }
++    // macOS keeps a process's name from its executable; nothing renames it.
++    #[cfg(not(target_os = "linux"))]
++    { let _ = name; Err(io::Error::new(io::ErrorKind::Unsupported, "renaming a process (/proc/self/comm) is Linux-only")) }
+ }
+ 
+ /// `emacs_pipe`: a close-on-exec pipe (read end, write end).
+ // HOST(acquisition): a pipe, socket pair, eventfd or pty: a descriptor made
+ pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+     gate(|| "pipe".into())?;
+-    rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).map_err(os)
++    super::sys::pipe_cloexec(false)
+ }
+ 
+ /// The SIGTERM or SIGHUP noted and not yet taken, else 0.
+@@ -468,18 +502,40 @@
+ 
+ /// A close-on-exec, nonblocking eventfd: a wakeup counter no file names.
+ // HOST(acquisition): a pipe, socket pair, eventfd or pty: a descriptor made
++#[cfg(target_os = "linux")]
+ pub fn eventfd() -> io::Result<OwnedFd> {
+     use rustix::event::EventfdFlags;
+     gate(|| "eventfd".into())?;
+     rustix::event::eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(os)
+ }
+ 
++/// A wakeup channel: (read end, write end), close-on-exec and nonblocking.
++/// An eventfd on Linux, both ends one descriptor; a pipe on macOS, which has
++/// no eventfd. Writing 8 bytes wakes a poll on the read end; reading drains.
++// HOST(acquisition): a pipe, socket pair, eventfd or pty: a descriptor made
++pub fn wake_pair() -> io::Result<(OwnedFd, OwnedFd)> {
++    #[cfg(target_os = "linux")]
++    {
++        let fd = eventfd()?;
++        Ok((fd.try_clone()?, fd))
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        gate(|| "wake pipe".into())?;
++        super::sys::pipe_cloexec(true)
++    }
++}
++
+ /// allocate_pty with posix_openpt: the master and the slave's name.
+ // HOST(acquisition): a pipe, socket pair, eventfd or pty: a descriptor made
+ pub fn allocate_pty() -> io::Result<(OwnedFd, Vec<u8>)> {
+     use rustix::pty::OpenptFlags;
+     gate(|| "pty".into())?;
++    #[cfg(target_os = "linux")]
+     let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).map_err(os)?;
++    // posix_openpt takes no O_CLOEXEC on macOS: set it after.
++    #[cfg(not(target_os = "linux"))]
++    let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).map_err(os).and_then(|fd| super::sys::cloexec(fd))?;
+     rustix::pty::grantpt(&master).and_then(|()| rustix::pty::unlockpt(&master)).map_err(os)?;
+     let name = rustix::pty::ptsname(&master, Vec::with_capacity(64)).map_err(os)?;
+     Ok((master, name.into_bytes()))
+@@ -596,8 +652,8 @@
+ /// connected or (EINPROGRESS, or EINTR, which leaves a nonblocking connect
+ /// in progress) connecting.
+ fn connect_in_progress(family: rustix::net::AddressFamily, address: &impl rustix::net::addr::SocketAddrArg) -> io::Result<OwnedFd> {
+-    use rustix::net::{SocketFlags, SocketType};
+-    let socket = rustix::net::socket_with(family, SocketType::STREAM, SocketFlags::NONBLOCK | SocketFlags::CLOEXEC, None).map_err(os)?;
++    use rustix::net::SocketType;
++    let socket = super::sys::socket(family, SocketType::STREAM, true)?;
+     match rustix::net::connect(&socket, address) {
+         Ok(()) | Err(rustix::io::Errno::INPROGRESS | rustix::io::Errno::INTR) => Ok(socket),
+         Err(error) => Err(os(error)),
+@@ -612,7 +668,11 @@
+ // HOST(acquisition): a socket: a listener or a connection
+ pub fn accept(listener: std::os::fd::BorrowedFd<'_>) -> io::Result<(OwnedFd, Option<rustix::net::SocketAddrAny>)> {
+     gate(|| format!("accept on {}", std::os::fd::AsRawFd::as_raw_fd(&listener)))?;
+-    Ok(rustix::net::acceptfrom_with(listener, rustix::net::SocketFlags::CLOEXEC)?)
++    #[cfg(target_os = "linux")]
++    { Ok(rustix::net::acceptfrom_with(listener, rustix::net::SocketFlags::CLOEXEC)?) }
++    // No accept4 on macOS: accept, then close-on-exec.
++    #[cfg(not(target_os = "linux"))]
++    { let (fd, address) = rustix::net::acceptfrom(listener)?; Ok((super::sys::cloexec(fd)?, address)) }
+ }
+ 
+ /// connect_network_socket's nonblocking connect: a close-on-exec stream
+diff --color -ruN a/crates/romacs-vm/src/host/store.rs b/crates/romacs-vm/src/host/store.rs
+--- a/crates/romacs-vm/src/host/store.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/store.rs	2026-12-10 18:47:57
+@@ -169,16 +169,32 @@
+ // HOST(pure): reads a world store's regular file or directory, never blocking on what is no file
+ pub fn store_dir_is_empty(dir: BorrowedFd<'_>) -> io::Result<bool> {
+     // A copy shares DIR's offset, as the stream fdopendir made of one did.
+-    let copy = rustix::io::fcntl_dupfd_cloexec(dir, 0).map_err(os)?;
+-    let mut buffer = Vec::with_capacity(8192);
+-    let mut entries = rustix::fs::RawDir::new(&copy, buffer.spare_capacity_mut());
+-    while let Some(Ok(entry)) = entries.next() {
+-        let name = entry.file_name().to_bytes();
+-        if name != b"." && name != b".." {
+-            return Ok(false);
++    #[cfg(target_os = "linux")]
++    {
++        let copy = rustix::io::fcntl_dupfd_cloexec(dir, 0).map_err(os)?;
++        let mut buffer = Vec::with_capacity(8192);
++        let mut entries = rustix::fs::RawDir::new(&copy, buffer.spare_capacity_mut());
++        while let Some(Ok(entry)) = entries.next() {
++            let name = entry.file_name().to_bytes();
++            if name != b"." && name != b".." {
++                return Ok(false);
++            }
+         }
++        Ok(true)
+     }
+-    Ok(true)
++    // No getdents64 on macOS: readdir over DIR, reopened from its start.
++    #[cfg(not(target_os = "linux"))]
++    {
++        let entries = rustix::fs::Dir::read_from(dir).map_err(os)?;
++        for entry in entries {
++            let entry = entry.map_err(os)?;
++            let name = entry.file_name().to_bytes();
++            if name != b"." && name != b".." {
++                return Ok(false);
++            }
++        }
++        Ok(true)
++    }
+ }
+ 
+ /// `open_store_file` for NAME in the directory DIR: opened relative to it
+@@ -233,6 +249,7 @@
+ /// another process may map or read knowing the bytes cannot change.
+ /// Private until sent; a build refuses it.
+ // HOST(acquisition, internal): a private memfd, which leaves the process only through a frame's send
++#[cfg(target_os = "linux")]
+ pub fn sealed_memfd(bytes: &[u8]) -> io::Result<File> {
+     use rustix::fs::MemfdFlags;
+     use std::io::Write;
+@@ -243,12 +260,26 @@
+     Ok(file)
+ }
+ 
++/// macOS has no memfd or write seal: frozen regions stay inline there
++/// (`frozen::Backing::new`), and a sealed descriptor is never made.
++#[cfg(not(target_os = "linux"))]
++pub fn sealed_memfd(_bytes: &[u8]) -> io::Result<File> {
++    Err(io::Error::new(io::ErrorKind::Unsupported, "sealed memfds are Linux-only"))
++}
++
++#[cfg(target_os = "linux")]
+ const SEALS: rustix::fs::SealFlags = rustix::fs::SealFlags::WRITE.union(rustix::fs::SealFlags::SHRINK).union(rustix::fs::SealFlags::GROW);
+ 
+ /// FILE's bytes, when `sealed_memfd`'s seals are on it; a descriptor another
+ /// process sent is refused otherwise, since its bytes could change under
+ /// the reader.
+ // HOST(pure): reads a world store's regular file or directory, never blocking on what is no file
++#[cfg(not(target_os = "linux"))]
++pub fn read_sealed(_file: &File) -> io::Result<Vec<u8>> {
++    Err(io::Error::new(io::ErrorKind::PermissionDenied, "frozen region descriptor is not sealed: seals are Linux-only"))
++}
++
++#[cfg(target_os = "linux")]
+ pub fn read_sealed(file: &File) -> io::Result<Vec<u8>> {
+     use std::os::unix::fs::FileExt;
+     if !rustix::fs::fcntl_get_seals(file).is_ok_and(|seals| seals.contains(SEALS)) {
+diff --color -ruN a/crates/romacs-vm/src/host/sys.rs b/crates/romacs-vm/src/host/sys.rs
+--- a/crates/romacs-vm/src/host/sys.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host/sys.rs	2026-12-10 18:47:57
+@@ -40,6 +40,7 @@
+ 
+ /// ioprio_set(2) of the calling thread to IO (class << 13 | level); best
+ /// effort. rustix has no ioprio call.
++#[cfg(target_os = "linux")]
+ pub(super) fn set_io_priority(io: libc::c_long) {
+     const IOPRIO_WHO_PROCESS: libc::c_long = 1;
+     // UNSAFE(rustix has no ioprio_set: a raw system call)
+@@ -47,6 +48,26 @@
+     unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0 as libc::c_long, io) };
+ }
+ 
++/// macOS has no I/O classes: an idle-class request (Linux's class 3) puts
++/// the thread's disk I/O in the throttled tier, the nearest to Linux's
++/// idle class; best effort, as on Linux.
++#[cfg(target_os = "macos")]
++pub(super) fn set_io_priority(io: libc::c_long) {
++    const IOPRIO_CLASS_IDLE: libc::c_long = 3;
++    // sys/resource.h; libc does not export setiopolicy_np's constants.
++    const IOPOL_TYPE_DISK: libc::c_int = 0;
++    const IOPOL_SCOPE_THREAD: libc::c_int = 1;
++    const IOPOL_THROTTLE: libc::c_int = 3;
++    const IOPOL_UTILITY: libc::c_int = 4;
++    unsafe extern "C" {
++        fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
++    }
++    let policy = if io >> 13 == IOPRIO_CLASS_IDLE { IOPOL_THROTTLE } else { IOPOL_UTILITY };
++    // UNSAFE(no crate wraps setiopolicy_np)
++    // SAFETY: setiopolicy_np takes three integers and reads no memory.
++    unsafe { setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, policy) };
++}
++
+ /// sysconf(3) of NAME: the C library's answer, which for the processor
+ /// counts and ARG_MAX no kernel interface rustix wraps gives.
+ pub(super) fn sysconf(name: libc::c_int) -> libc::c_long {
+@@ -151,6 +172,7 @@
+ 
+ /// A pinned counter of the calling thread's user-space instructions
+ /// (perf_event_open, which rustix lacks); None where the kernel refuses.
++#[cfg(target_os = "linux")]
+ pub(super) fn open_instruction_counter() -> Option<OwnedFd> {
+     // perf_event_attr, PERF_ATTR_SIZE_VER0: type HARDWARE (0) and size,
+     // config INSTRUCTIONS (1), flags pinned | exclude_kernel | exclude_hv.
+@@ -168,6 +190,10 @@
+     }
+ }
+ 
++/// macOS has no perf_event_open: there is no counter, as where Linux refuses.
++#[cfg(not(target_os = "linux"))]
++pub(super) fn open_instruction_counter() -> Option<OwnedFd> { None }
++
+ /// getrusage(RUSAGE_SELF)'s user and system times.
+ pub(super) fn self_usage() -> io::Result<(Duration, Duration)> {
+     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+@@ -190,7 +216,13 @@
+ pub(super) struct ThreadCpuClock(pub(super) libc::clockid_t);
+ 
+ impl ThreadCpuClock {
++    #[cfg(not(target_os = "linux"))]
+     pub(super) fn of_this_thread() -> io::Result<Self> {
++        Err(io::Error::new(io::ErrorKind::Unsupported, "another thread's CPU clock (pthread_getcpuclockid) is Linux-only"))
++    }
++
++    #[cfg(target_os = "linux")]
++    pub(super) fn of_this_thread() -> io::Result<Self> {
+         let mut clock: libc::clockid_t = 0;
+         // UNSAFE(rustix has no pthread_getcpuclockid: a thread's clock id is the C library's encoding)
+         // SAFETY: CLOCK is a live local; pthread_self is the calling thread.
+@@ -228,11 +260,30 @@
+ pub(super) fn temp_file(template: &[u8]) -> io::Result<(Vec<u8>, File)> {
+     temp_file_from(template, || {
+         let mut bytes = [0u8; 6];
+-        rustix::rand::getrandom(&mut bytes[..], rustix::rand::GetRandomFlags::empty())?;
++        fill_random(&mut bytes)?;
+         Ok(bytes)
+     })
+ }
+ 
++/// Fill BYTES from the kernel's random source: getrandom(2) on Linux,
++/// getentropy(2) (at most 256 bytes a call) on macOS.
++pub(crate) fn fill_random(bytes: &mut [u8]) -> io::Result<()> {
++    #[cfg(target_os = "linux")]
++    {
++        let mut filled = 0;
++        while filled < bytes.len() {
++            filled += rustix::rand::getrandom(&mut bytes[filled..], rustix::rand::GetRandomFlags::empty())?;
++        }
++    }
++    #[cfg(not(target_os = "linux"))]
++    for chunk in bytes.chunks_mut(256) {
++        // UNSAFE(no crate in the lock file wraps getentropy)
++        // SAFETY: CHUNK is a live buffer of at most 256 bytes, getentropy's limit.
++        status(unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) })?;
++    }
++    Ok(())
++}
++
+ /// `temp_file` with its random bytes from RANDOM, one draw a name tried:
+ /// a taken name draws again, as often as the C library tries (62³).
+ fn temp_file_from(template: &[u8], mut random: impl FnMut() -> io::Result<[u8; 6]>) -> io::Result<(Vec<u8>, File)> {
+@@ -295,7 +346,12 @@
+             let mut mask: libc::sigset_t = std::mem::zeroed();
+             libc::sigemptyset(&mut mask);
+             ok(libc::posix_spawnattr_setsigmask(attr, &mask))?;
+-            let flags = libc::POSIX_SPAWN_SETSID as libc::c_int | libc::POSIX_SPAWN_SETSIGDEF | libc::POSIX_SPAWN_SETSIGMASK;
++            #[cfg(target_os = "linux")]
++            let setsid = libc::POSIX_SPAWN_SETSID as libc::c_int;
++            // spawn.h, macOS 10.15 and later; the libc crate lacks it.
++            #[cfg(target_os = "macos")]
++            let setsid: libc::c_int = 0x0400;
++            let flags = setsid | libc::POSIX_SPAWN_SETSIGDEF as libc::c_int | libc::POSIX_SPAWN_SETSIGMASK as libc::c_int;
+             ok(libc::posix_spawnattr_setflags(attr, flags as libc::c_short))
+         })();
+         let mut pid: libc::pid_t = 0;
+@@ -315,11 +371,187 @@
+ }
+ 
+ /// pidfd_send_signal(2) with FLAGS, which rustix's takes none of.
++#[cfg(target_os = "linux")]
+ pub(super) fn pidfd_send_signal(pidfd: BorrowedFd<'_>, signal: i32, flags: libc::c_uint) -> io::Result<()> {
+     // UNSAFE(rustix's pidfd_send_signal takes no flags and only named signals)
+     // SAFETY: a null siginfo asks for the kernel's default; the rest are
+     // integers.
+     status(unsafe { libc::syscall(libc::SYS_pidfd_send_signal, pidfd.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), flags) } as libc::c_int)
++}
++
++/// macOS has no pidfds; none is ever opened there (`pidfd_open`).
++#[cfg(not(target_os = "linux"))]
++pub(super) fn pidfd_send_signal(_pidfd: BorrowedFd<'_>, _signal: i32, _flags: libc::c_uint) -> io::Result<()> {
++    Err(io::Error::new(io::ErrorKind::Unsupported, "pidfd_send_signal is Linux-only"))
++}
++
++/// macOS stand-in for prctl(PR_SET_PDEATHSIG): a thread that waits on a
++/// kqueue for the parent process's exit (EVFILT_PROC, NOTE_EXIT) and then
++/// sends SIGNAL to this process. Linux fires when the parent *thread*
++/// exits; this fires when the parent process does.
++#[cfg(target_os = "macos")]
++pub(super) fn on_parent_exit(signal: i32) -> io::Result<()> {
++    let parent = std::os::unix::process::parent_id();
++    // UNSAFE(no crate in the lock file wraps kqueue's EVFILT_PROC)
++    // SAFETY: kqueue takes nothing; the new descriptor is owned here.
++    let queue = unsafe { libc::kqueue() };
++    if queue < 0 { return Err(io::Error::last_os_error()); }
++    // SAFETY: QUEUE was just made and is owned by this OwnedFd alone.
++    let queue = unsafe { OwnedFd::from_raw_fd(queue) };
++    let change = libc::kevent { ident: parent as libc::uintptr_t, filter: libc::EVFILT_PROC, flags: libc::EV_ADD | libc::EV_ONESHOT,
++                                fflags: libc::NOTE_EXIT, data: 0, udata: std::ptr::null_mut() };
++    // SAFETY: CHANGE is one live kevent; no event list is passed.
++    if unsafe { libc::kevent(queue.as_raw_fd(), &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
++        // ESRCH: the parent is gone already, which the caller checks for.
++        let error = io::Error::last_os_error();
++        return if error.raw_os_error() == Some(libc::ESRCH) { Ok(()) } else { Err(error) };
++    }
++    std::thread::Builder::new().name("parent-exit".into()).spawn(move || {
++        let mut event = std::mem::MaybeUninit::<libc::kevent>::zeroed();
++        loop {
++            // SAFETY: EVENT has room for the one event asked for.
++            let n = unsafe { libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, event.as_mut_ptr(), 1, std::ptr::null()) };
++            if n > 0 { break; }
++            if n < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) { return; }
++        }
++        // SAFETY: kill takes two integers.
++        unsafe { libc::kill(libc::getpid(), signal) };
++    })?;
++    Ok(())
++}
++
++/// pathconf(3) of PATH's _PC_CASE_SENSITIVE: whether its volume tells
++/// letter cases apart, as GNU's darwin build asks (fileio.c
++/// file_name_case_insensitive_err).
++#[cfg(target_os = "macos")]
++pub(super) fn case_sensitive(path: &CStr) -> io::Result<bool> {
++    // UNSAFE(rustix has no pathconf)
++    // SAFETY: PATH is NUL-terminated and only read.
++    match unsafe { libc::pathconf(path.as_ptr(), libc::_PC_CASE_SENSITIVE) } {
++        -1 => Err(io::Error::last_os_error()),
++        answer => Ok(answer != 0),
++    }
++}
++
++/// The peer's uid on a unix socket: getpeereid(3), as macOS has no SO_PEERCRED.
++#[cfg(target_os = "macos")]
++pub(super) fn peer_uid(socket: BorrowedFd<'_>) -> Option<u32> {
++    let (mut uid, mut gid) = (0, 0);
++    // UNSAFE(rustix has no getpeereid)
++    // SAFETY: UID and GID are live locals getpeereid writes.
++    (unsafe { libc::getpeereid(socket.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
++}
++
++/// A stable id of the calling thread: its Mach port name, unique among
++/// the process's live threads, as a Linux tid is.
++#[cfg(target_os = "macos")]
++pub(super) fn thread_id() -> i32 {
++    // SAFETY: pthread_self names the calling thread, which is alive.
++    unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) as i32 }
++}
++
++/// getloadavg(3): the 1, 5 and 15 minute averages.
++#[cfg(target_os = "macos")]
++pub(super) fn load_average() -> Option<Vec<f64>> {
++    let mut loads = [0f64; 3];
++    // SAFETY: LOADS has room for the three averages asked for.
++    (unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) } == 3).then(|| loads.to_vec())
++}
++
++/// RAM and swap totals and free amounts, in bytes, as sysinfo(2) gives
++/// them on Linux: hw.memsize, vm.swapusage and the VM's free page count.
++#[cfg(target_os = "macos")]
++pub(super) fn memory_info() -> Option<[u64; 4]> {
++    fn sysctl<T: Copy>(name: &CStr) -> Option<T> {
++        let mut value = std::mem::MaybeUninit::<T>::zeroed();
++        let mut len = std::mem::size_of::<T>();
++        // SAFETY: VALUE has LEN bytes of room; NAME is NUL-terminated.
++        let ok = unsafe { libc::sysctlbyname(name.as_ptr(), value.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
++        // SAFETY: sysctlbyname filled VALUE when it returned 0 with its size.
++        (ok && len == std::mem::size_of::<T>()).then(|| unsafe { value.assume_init() })
++    }
++    let total: u64 = sysctl(c"hw.memsize")?;
++    let swap: libc::xsw_usage = sysctl(c"vm.swapusage")?;
++    let free_pages: u32 = sysctl(c"vm.page_free_count")?;
++    let page: u64 = sysctl::<libc::c_int>(c"hw.pagesize").and_then(|p| u64::try_from(p).ok())?;
++    Some([total, u64::from(free_pages) * page, swap.xsu_total, swap.xsu_avail])
++}
++
++// Descriptors made with flags Linux sets at creation (pipe2, SOCK_CLOEXEC,
++// SOCK_NONBLOCK, accept4); macOS sets them with fcntl after, so a fork on
++// another thread in between can inherit one.
++
++/// FD, close-on-exec.
++pub(super) fn cloexec(fd: OwnedFd) -> io::Result<OwnedFd> {
++    rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
++    Ok(fd)
++}
++
++/// A close-on-exec pipe (read end, write end), both ends NONBLOCK when asked.
++pub(super) fn pipe_cloexec(nonblock: bool) -> io::Result<(OwnedFd, OwnedFd)> {
++    #[cfg(target_os = "linux")]
++    {
++        use rustix::pipe::PipeFlags;
++        Ok(rustix::pipe::pipe_with(if nonblock { PipeFlags::CLOEXEC | PipeFlags::NONBLOCK } else { PipeFlags::CLOEXEC })?)
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let (read, write) = rustix::pipe::pipe()?;
++        let (read, write) = (cloexec(read)?, cloexec(write)?);
++        if nonblock {
++            rustix::fs::fcntl_setfl(&read, rustix::fs::OFlags::NONBLOCK)?;
++            rustix::fs::fcntl_setfl(&write, rustix::fs::OFlags::NONBLOCK)?;
++        }
++        Ok((read, write))
++    }
++}
++
++/// A close-on-exec socket of FAMILY and KIND, NONBLOCK when asked.
++pub(super) fn socket(family: rustix::net::AddressFamily, kind: rustix::net::SocketType, nonblock: bool) -> io::Result<OwnedFd> {
++    #[cfg(target_os = "linux")]
++    {
++        use rustix::net::SocketFlags;
++        let flags = if nonblock { SocketFlags::NONBLOCK | SocketFlags::CLOEXEC } else { SocketFlags::CLOEXEC };
++        Ok(rustix::net::socket_with(family, kind, flags, None)?)
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let fd = cloexec(rustix::net::socket(family, kind, None)?)?;
++        if nonblock { rustix::fs::fcntl_setfl(&fd, rustix::fs::OFlags::NONBLOCK)?; }
++        Ok(fd)
++    }
++}
++
++/// A close-on-exec pair of unix sockets of KIND, NONBLOCK when asked.
++pub(super) fn socketpair(kind: rustix::net::SocketType, nonblock: bool) -> io::Result<(OwnedFd, OwnedFd)> {
++    use rustix::net::AddressFamily;
++    #[cfg(target_os = "linux")]
++    {
++        use rustix::net::SocketFlags;
++        let flags = if nonblock { SocketFlags::NONBLOCK | SocketFlags::CLOEXEC } else { SocketFlags::CLOEXEC };
++        Ok(rustix::net::socketpair(AddressFamily::UNIX, kind, flags, None)?)
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let (a, b) = rustix::net::socketpair(AddressFamily::UNIX, kind, rustix::net::SocketFlags::empty(), None)?;
++        let (a, b) = (cloexec(a)?, cloexec(b)?);
++        if nonblock {
++            rustix::fs::fcntl_setfl(&a, rustix::fs::OFlags::NONBLOCK)?;
++            rustix::fs::fcntl_setfl(&b, rustix::fs::OFlags::NONBLOCK)?;
++        }
++        Ok((a, b))
++    }
++}
++
++/// pthread_setname_np(3) on the calling thread (macOS takes no thread argument).
++#[cfg(target_os = "macos")]
++pub(super) fn set_thread_name(name: &CStr) -> io::Result<()> {
++    // UNSAFE(rustix names threads only through Linux's prctl)
++    // SAFETY: NAME is NUL-terminated and only read.
++    match unsafe { libc::pthread_setname_np(name.as_ptr()) } {
++        0 => Ok(()),
++        error => Err(io::Error::from_raw_os_error(error)),
++    }
+ }
+ 
+ /// fork(2): 0 in the child, else its pid. The caller states what the
+diff --color -ruN a/crates/romacs-vm/src/host.rs b/crates/romacs-vm/src/host.rs
+--- a/crates/romacs-vm/src/host.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/host.rs	2026-12-10 18:47:57
+@@ -80,10 +80,16 @@
+ };
+ 
+ pub(crate) use process::LOCAL_SOCKET_PATH_MAX;
++#[cfg(target_os = "linux")]
++pub use process::eventfd;
++pub use process::wake_pair;
++pub(crate) use sys::fill_random;
++#[cfg(target_os = "macos")]
++pub use fs::case_sensitive;
+ pub use process::{
+     Priority, Processors, accept, account_names, allocate_pty, catch_termination_signals, child, close_standard_stream, command,
+     command_line_max, connect, connect_local, connect_local_nonblocking, connect_nonblocking, current_dir, current_exe, daemon, die_with_parent,
+-    egid, error_text, euid, event_line, eventfd, foreign, gid, group_by_gid, group_by_name, keeper_attach, keeper_exec, keeper_heal, keeper_reconnect, kill,
++    egid, error_text, euid, event_line, foreign, gid, group_by_gid, group_by_name, keeper_attach, keeper_exec, keeper_heal, keeper_reconnect, kill,
+     listen, listen_local, lookup_addresses, lower_priority, messages_to_stderr, open_tty, os_release, pid, pidfd_open, pipe, processors, resolve,
+     set_daemon, set_messages_to_stderr, set_process_name, set_thread_name, set_umask, signal_text, spawn_child, sqlite_open, system_name,
+     termination_signal, uid, umask, user_by_name, user_by_uid, with_signals_blocked,
+diff --color -ruN a/crates/romacs-vm/src/locale_info.rs b/crates/romacs-vm/src/locale_info.rs
+--- a/crates/romacs-vm/src/locale_info.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/locale_info.rs	2026-12-10 18:47:58
+@@ -97,7 +97,16 @@
+         // UNSAFE(no crate exposes glibc's nl_langinfo_l: a C call)
+         // SAFETY: the call takes a number and reads only the live locale
+         // object; what it returns is read only by `text`, for text items.
++        #[cfg(target_os = "linux")]
+         unsafe { libc::nl_langinfo_l(item, self.0) }
++        // xlocale.h's nl_langinfo_l, which the libc crate binds only for Linux.
++        #[cfg(target_os = "macos")]
++        unsafe {
++            unsafe extern "C" {
++                fn nl_langinfo_l(item: libc::nl_item, locale: libc::locale_t) -> *const libc::c_char;
++            }
++            nl_langinfo_l(item, self.0)
++        }
+     }
+ 
+     /// `towlower_l` of C.
+diff --color -ruN a/crates/romacs-vm/src/prims/filesave.rs b/crates/romacs-vm/src/prims/filesave.rs
+--- a/crates/romacs-vm/src/prims/filesave.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/prims/filesave.rs	2026-12-10 18:47:58
+@@ -272,7 +272,8 @@
+     let directory_name = cx.string_bytes(file)?.last() == Some(&b'/');
+     let kind = if directory_name { "directory" } else {
+         let meta = host::symlink_metadata(source).map_err(|e| errno(cx, "Renaming", &[file, newname], e))?;
+-        match meta.mode() & libc::S_IFMT {
++        // mode_t is 16 bits on macOS, 32 on Linux.
++        match (meta.mode() & libc::S_IFMT as u32) as libc::mode_t {
+             libc::S_IFDIR => "directory",
+             libc::S_IFREG => "file",
+             libc::S_IFLNK => "symlink",
+diff --color -ruN a/crates/romacs-vm/src/prims/savejourney.rs b/crates/romacs-vm/src/prims/savejourney.rs
+--- a/crates/romacs-vm/src/prims/savejourney.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/prims/savejourney.rs	2026-12-10 18:47:58
+@@ -39,7 +39,7 @@
+ 
+ fn file_mode_string(mode: u32) -> Vec<u8> {
+     let mut out = b"----------".to_vec();
+-    out[0] = match mode & libc::S_IFMT { libc::S_IFDIR => b'd', libc::S_IFLNK => b'l', libc::S_IFCHR => b'c', libc::S_IFBLK => b'b', libc::S_IFIFO => b'p', libc::S_IFSOCK => b's', _ => b'-' };
++    out[0] = match (mode & libc::S_IFMT as u32) as libc::mode_t { libc::S_IFDIR => b'd', libc::S_IFLNK => b'l', libc::S_IFCHR => b'c', libc::S_IFBLK => b'b', libc::S_IFIFO => b'p', libc::S_IFSOCK => b's', _ => b'-' };
+     for (i, (mask, letter)) in [(0o400,b'r'),(0o200,b'w'),(0o100,b'x'),(0o040,b'r'),(0o020,b'w'),(0o010,b'x'),(0o004,b'r'),(0o002,b'w'),(0o001,b'x')].into_iter().enumerate() {
+         if mode & mask != 0 { out[i + 1] = letter; }
+     }
+@@ -295,14 +295,20 @@
+     classify_case(crate::host::filesystem_type(&directory), || crate::host::directory_flags(&directory))
+ }
+ 
+-#[cfg(not(target_os = "linux"))]
++/// GNU's darwin answer: the volume's own, by pathconf; nil when it cannot tell.
++#[cfg(target_os = "macos")]
++fn folds_case(path: &std::path::Path) -> bool {
++    containing_directory(path).is_some_and(|directory| crate::host::case_sensitive(&directory).is_ok_and(|sensitive| !sensitive))
++}
++
++#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+ fn folds_case(_: &std::path::Path) -> bool {
+     cfg!(windows)
+ }
+ 
+ /// PATH when it is a directory, else the directory its name is in: the
+ /// nearest that exists, as GNU's walk up the tree finds on trouble.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "macos"))]
+ fn containing_directory(mut path: &std::path::Path) -> Option<std::path::PathBuf> {
+     loop {
+         match crate::host::entry_type(path) {
+diff --color -ruN a/crates/romacs-vm/src/subprocess.rs b/crates/romacs-vm/src/subprocess.rs
+--- a/crates/romacs-vm/src/subprocess.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/subprocess.rs	2026-12-10 18:47:57
+@@ -325,9 +325,9 @@
+ 
+     fn start(&'static self, start: Start) -> io::Result<std::fs::File> {
+         // HOST(via process_spawn): the reaper starts with a spawn
+-        let wake = std::fs::File::from(crate::host::eventfd()?);
+-        // HOST(pure): in-process: a duplicate in this process's own descriptor table
+-        let read_end = wake.try_clone()?;
++        // An eventfd duplicated on Linux, a pipe's two ends on macOS.
++        let (read_end, wake) = crate::host::wake_pair()?;
++        let (read_end, wake) = (std::fs::File::from(read_end), std::fs::File::from(wake));
+         start(Box::new(move || self.run(read_end)))?;
+         Ok(wake)
+     }
+@@ -409,12 +409,22 @@
+     let Some(mut s) = terminal_modes(fd) else { return };
+     s.output_modes |= OutputModes::OPOST;
+     s.output_modes &= !OutputModes::ONLCR;
+-    s.output_modes &= !(OutputModes::NLDLY | OutputModes::CRDLY | OutputModes::TABDLY | OutputModes::BSDLY
+-        | OutputModes::VTDLY | OutputModes::FFDLY);
++    #[cfg(target_os = "linux")]
++    { s.output_modes &= !(OutputModes::NLDLY | OutputModes::CRDLY | OutputModes::TABDLY | OutputModes::BSDLY
++        | OutputModes::VTDLY | OutputModes::FFDLY); }
++    // rustix names no delay masks on macOS; termios.h has them all.
++    #[cfg(not(target_os = "linux"))]
++    { s.output_modes &= !OutputModes::from_bits_retain((libc::NLDLY | libc::CRDLY | libc::TABDLY | libc::BSDLY | libc::VTDLY | libc::FFDLY) as _); }
+     s.local_modes &= !LocalModes::ECHO;
+     s.local_modes |= LocalModes::ISIG;
+-    s.input_modes &= !(InputModes::IUCLC | InputModes::ISTRIP);
+-    s.output_modes &= !(OutputModes::OLCUC | OutputModes::TAB3);
++    #[cfg(target_os = "linux")]
++    {
++        s.input_modes &= !(InputModes::IUCLC | InputModes::ISTRIP);
++        s.output_modes &= !(OutputModes::OLCUC | OutputModes::TAB3);
++    }
++    // No IUCLC or OLCUC on macOS; TAB3 lies in TABDLY, cleared above.
++    #[cfg(not(target_os = "linux"))]
++    { s.input_modes &= !InputModes::ISTRIP; }
+     s.control_modes = (s.control_modes & !ControlModes::CSIZE) | ControlModes::CS8;
+     s.special_codes[SpecialCodeIndex::VERASE] = 0xff;
+     s.special_codes[SpecialCodeIndex::VKILL] = 0xff;
+@@ -494,7 +504,7 @@
+             if tty {
+                 // HOST(escape): the forked child's controlling terminal, before exec; the spawn is the acquisition
+                 // HOST(via process_spawn): spawned by the primitive (prim/leaf/process.rs)
+-                libc::ioctl(0, libc::TIOCSCTTY, 0);
++                libc::ioctl(0, libc::TIOCSCTTY as _, 0);
+             }
+             for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF] {
+                 // HOST(escape): in the forked child before exec: the default dispositions it starts with
+@@ -613,7 +623,16 @@
+ /// write(2), except that a socket never raises SIGPIPE.
+ fn send_or_write(fd: BorrowedFd<'_>, buf: &[u8]) -> rustix::io::Result<usize> {
+     // HOST(escape, via process_flush): a process or network send
+-    match rustix::net::send(fd, buf, rustix::net::SendFlags::NOSIGNAL) {
++    #[cfg(target_os = "linux")]
++    let flags = rustix::net::SendFlags::NOSIGNAL;
++    // macOS has no MSG_NOSIGNAL: SO_NOSIGPIPE on a socket does it; on
++    // anything else the call fails with ENOTSOCK, and write(2) below runs.
++    #[cfg(not(target_os = "linux"))]
++    let flags = match rustix::net::sockopt::set_socket_nosigpipe(fd, true) {
++        Err(rustix::io::Errno::NOTSOCK) => return rustix::io::write(fd, buf),
++        result => result.map(|()| rustix::net::SendFlags::empty())?,
++    };
++    match rustix::net::send(fd, buf, flags) {
+         // HOST(escape, via process_flush): a process or network send
+         Err(rustix::io::Errno::NOTSOCK) => rustix::io::write(fd, buf),
+         sent => sent,
+@@ -854,8 +873,23 @@
+     crate::host::signal_text(signal)
+ }
+ 
++/// gnulib sig2str's name for SIGNUM on macOS: BSD numbering, and no
++/// real-time signals.
++#[cfg(target_os = "macos")]
++pub(crate) fn signal_name(signum: i32) -> Option<String> {
++    const NAMES: [&str; 32] = ["EXIT", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "EMT", "FPE", "KILL", "BUS", "SEGV",
++        "SYS", "PIPE", "ALRM", "TERM", "URG", "STOP", "TSTP", "CONT", "CHLD", "TTIN", "TTOU", "IO", "XCPU", "XFSZ",
++        "VTALRM", "PROF", "WINCH", "INFO", "USR1", "USR2"];
++    usize::try_from(signum).ok().and_then(|i| NAMES.get(i)).map(|name| (*name).into())
++}
++
++/// SIGNUM_BOUND on macOS: NSIG - 1.
++#[cfg(target_os = "macos")]
++pub(crate) fn signal_bound() -> i32 { 31 }
++
+ /// gnulib sig2str's name for SIGNUM on GNU/Linux: the first name its table
+ /// gives the number, or RTMIN+N / RTMAX-N in the real-time range.
++#[cfg(target_os = "linux")]
+ pub(crate) fn signal_name(signum: i32) -> Option<String> {
+     const NAMES: [&str; 32] = ["EXIT", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV",
+         "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ",
+@@ -869,6 +903,7 @@
+ }
+ 
+ /// SIGNUM_BOUND: the largest signal number.
++#[cfg(target_os = "linux")]
+ pub(crate) fn signal_bound() -> i32 { libc::SIGRTMAX() }
+ 
+ /// Signal names GNU's `signal-process' accepts (sysdep.c sys_siglist order).
+@@ -876,13 +911,21 @@
+     let name = name.strip_prefix("SIG").or_else(|| name.strip_prefix("sig")).unwrap_or(name);
+     Some(match name.to_ascii_uppercase().as_str() {
+         "HUP" => libc::SIGHUP, "INT" => libc::SIGINT, "QUIT" => libc::SIGQUIT, "ILL" => libc::SIGILL,
+-        "ABRT" | "IOT" => libc::SIGABRT, "TRAP" => libc::SIGTRAP, "EMT" => return None,
++        "ABRT" | "IOT" => libc::SIGABRT, "TRAP" => libc::SIGTRAP,
++        #[cfg(target_os = "linux")]
++        "EMT" => return None,
++        #[cfg(target_os = "macos")]
++        "EMT" => libc::SIGEMT,
++        #[cfg(target_os = "macos")]
++        "INFO" => libc::SIGINFO,
+         "FPE" => libc::SIGFPE, "KILL" => libc::SIGKILL, "BUS" => libc::SIGBUS, "SEGV" => libc::SIGSEGV,
+         "SYS" => libc::SIGSYS, "PIPE" => libc::SIGPIPE, "ALRM" => libc::SIGALRM, "TERM" => libc::SIGTERM,
+         "URG" => libc::SIGURG, "STOP" => libc::SIGSTOP, "TSTP" => libc::SIGTSTP, "CONT" => libc::SIGCONT,
+         "CHLD" | "CLD" => libc::SIGCHLD, "TTIN" => libc::SIGTTIN, "TTOU" => libc::SIGTTOU, "IO" | "POLL" => libc::SIGIO,
+         "XCPU" => libc::SIGXCPU, "XFSZ" => libc::SIGXFSZ, "VTALRM" => libc::SIGVTALRM, "PROF" => libc::SIGPROF,
+-        "WINCH" => libc::SIGWINCH, "USR1" => libc::SIGUSR1, "USR2" => libc::SIGUSR2, "PWR" => libc::SIGPWR,
++        "WINCH" => libc::SIGWINCH, "USR1" => libc::SIGUSR1, "USR2" => libc::SIGUSR2,
++        #[cfg(target_os = "linux")]
++        "PWR" => libc::SIGPWR,
+         _ => return None,
+     })
+ }
+diff --color -ruN a/crates/romacs-vm/src/world/arena/loaded_off.rs b/crates/romacs-vm/src/world/arena/loaded_off.rs
+--- a/crates/romacs-vm/src/world/arena/loaded_off.rs	1969-12-31 16:00:00
++++ b/crates/romacs-vm/src/world/arena/loaded_off.rs	2026-12-10 18:47:57
+@@ -0,0 +1,34 @@
++//! The loader's objects off Linux: Mach-O images carry no ELF program
++//! headers or build ids, so nothing is known of them. `libraries` answers
++//! None, as for an inventory that overflowed, which a world capture
++//! refuses; `executable` answers None, which the arena's guard reads as
++//! unknown.
++use std::ffi::CStr;
++
++/// A loaded library: never made off Linux.
++#[derive(Clone, Copy, Debug)]
++pub struct Library {
++    pub name: &'static [u8],
++    never: std::convert::Infallible,
++}
++
++impl Library {
++    pub fn build_id(&self) -> Option<&'static [u8]> { match self.never {} }
++    pub fn address(&self) -> usize { match self.never {} }
++    pub fn text_relocations(&self) -> bool { match self.never {} }
++    pub fn constant_segments(&self) -> Option<Vec<(u64, &'static [u8])>> { match self.never {} }
++}
++
++pub(super) fn take_inventory() {}
++
++pub fn libraries() -> Option<Vec<Library>> { None }
++
++/// # Safety
++/// None: no library is ever found here.
++#[must_use]
++pub unsafe fn find_library(_name: &CStr) -> Option<Library> { None }
++
++pub(super) fn executable() -> Option<(usize, std::ops::Range<usize>)> { None }
++
++#[must_use]
++pub fn executable_base() -> usize { 0 }
+diff --color -ruN a/crates/romacs-vm/src/world/arena/map.rs b/crates/romacs-vm/src/world/arena/map.rs
+--- a/crates/romacs-vm/src/world/arena/map.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/world/arena/map.rs	2026-12-10 18:47:57
+@@ -155,7 +155,12 @@
+         std::process::abort();
+     }
+     let over = place.over;
++    #[cfg(target_os = "linux")]
+     let fixed = if over { MapFlags::FIXED } else { MapFlags::FIXED_NOREPLACE };
++    // No MAP_FIXED_NOREPLACE on macOS: AT as a hint, which the kernel
++    // honours when the range is free; elsewhere is refused below.
++    #[cfg(not(target_os = "linux"))]
++    let fixed = if over { MapFlags::FIXED } else { MapFlags::empty() };
+     let rw = ProtFlags::READ | ProtFlags::WRITE;
+     // UNSAFE(no crate maps at a fixed address safely: rustix's mmap is unsafe, memmap2 has no MAP_FIXED)
+     // SAFETY: with FIXED_NOREPLACE the kernel replaces nothing; FIXED is
+diff --color -ruN a/crates/romacs-vm/src/world/arena/save.rs b/crates/romacs-vm/src/world/arena/save.rs
+--- a/crates/romacs-vm/src/world/arena/save.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/world/arena/save.rs	2026-12-10 18:47:57
+@@ -154,7 +154,16 @@
+ 
+ /// Map the save arena, once a session: a memory file shared at a random
+ /// address in BUILD, published with its header's range.
++#[cfg(not(target_os = "linux"))]
+ fn map_save() -> Result<(), String> {
++    // The save arena drops pages by punching its memory file
++    // (`drop_pages`), which macOS cannot do to a shared memory object.
++    Err("save arena: world saving is Linux-only (a memfd with hole punching)".into())
++}
++
++/// Map the save arena (Linux).
++#[cfg(target_os = "linux")]
++fn map_save() -> Result<(), String> {
+     let reserve = reserve().ok_or("no room under the address-space limit")?;
+     let flags = rustix::fs::MemfdFlags::CLOEXEC;
+     // HOST(rustix::file, pure): in-process memory: the save arena's memory file, which no other process
+@@ -166,7 +175,7 @@
+     for _ in 0..8 {
+         let mut random = [0u8; size_of::<usize>()];
+         // HOST(rustix::query, pure): a random address for the save arena; no Lisp value depends on it
+-        if rustix::rand::getrandom(&mut random, rustix::rand::GetRandomFlags::empty()) != Ok(random.len()) {
++        if crate::host::fill_random(&mut random).is_err() {
+             break;
+         }
+         let base = map::base_in(BUILD.0, BUILD.1, reserve, usize::from_ne_bytes(random));
+@@ -223,11 +232,17 @@
+ fn drop_pages(from: usize, to: usize) -> bool {
+     let backing = SAVE_BACKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+     let Some(fd) = backing.as_ref() else { return false };
+-    let punch = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
+-    (from..to).step_by(PIECE).all(|at| {
+-        // HOST(pure): in-process memory: punches holes in the save arena's memory file, which no other process sees
+-        rustix::fs::fallocate(fd, punch, at as u64, PIECE.min(to - at) as u64).is_ok()
+-    })
++    #[cfg(target_os = "linux")]
++    {
++        let punch = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
++        (from..to).step_by(PIECE).all(|at| {
++            // HOST(pure): in-process memory: punches holes in the save arena's memory file, which no other process sees
++            rustix::fs::fallocate(fd, punch, at as u64, PIECE.min(to - at) as u64).is_ok()
++        })
++    }
++    // Never reached off Linux: `map_save` refuses there.
++    #[cfg(not(target_os = "linux"))]
++    { let _ = (fd, from, to); false }
+ }
+ 
+ /// Write the save arena to FILE as an image with FIELDS (its length is set
+diff --color -ruN a/crates/romacs-vm/src/world/arena/write.rs b/crates/romacs-vm/src/world/arena/write.rs
+--- a/crates/romacs-vm/src/world/arena/write.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/world/arena/write.rs	2026-12-10 18:47:57
+@@ -104,6 +104,8 @@
+         let want = usize::try_from(end - at).unwrap_or(usize::MAX);
+         // HOST(rustix::file, thread, escape): copies the builder arena's backing file into the image file the builder
+         // opened through host
++        // macOS has no copy_file_range: the buffer below copies.
++        #[cfg(target_os = "linux")]
+         match rustix::fs::copy_file_range(from, Some(&mut input), to, Some(&mut output), want) {
+             Ok(0) => return Err(ended()),
+             Ok(n) => {
+@@ -113,6 +115,8 @@
+             Err(rustix::io::Errno::XDEV | rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP) => {}
+             Err(error) => return Err(error.into()),
+         }
++        #[cfg(not(target_os = "linux"))]
++        let _ = (&mut input, &mut output);
+         let mut buffer = BUFFER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+         let want = buffer.len().min(want);
+         // HOST(pure): reads an image or arena file, a regular file
+diff --color -ruN a/crates/romacs-vm/src/world/arena.rs b/crates/romacs-vm/src/world/arena.rs
+--- a/crates/romacs-vm/src/world/arena.rs	2026-12-10 18:47:57
++++ b/crates/romacs-vm/src/world/arena.rs	2026-12-10 18:47:57
+@@ -58,6 +58,10 @@
+ use map::{ALIGN, BUILD, FIRST, WINDOW};
+ pub use loaded::{executable_base, find_library, libraries, Library};
+ use loaded::executable;
++// The loader's objects are read from their ELF program headers
++// (dl_iterate_phdr, getauxval): Linux-only. Off Linux there is no
++// inventory, so no world image is captured or checked against one.
++#[cfg_attr(not(target_os = "linux"), path = "arena/loaded_off.rs")]
+ mod loaded;
+ mod map;
+ mod save;
+@@ -756,7 +760,7 @@
+         let mut random = [0u8; size_of::<usize>()];
+         // HOST(rustix::query, pure): the world allocator picks a random arena address at its first
+         // allocation; no Lisp value depends on it
+-        if rustix::rand::getrandom(&mut random, rustix::rand::GetRandomFlags::empty()) != Ok(random.len()) {
++        if crate::host::fill_random(&mut random).is_err() {
+             break;
+         }
+         let random = usize::from_ne_bytes(random);
+@@ -789,6 +793,14 @@
+ /// sparse, so only pages the arena touched hold blocks. None when there is
+ /// none: a builder without one cannot publish (`write_image`). The path is
+ /// a C string, so the open allocates nothing.
++#[cfg(not(target_os = "linux"))]
++fn backing_file(_reserve: usize) -> Option<OwnedFd> {
++    // No O_TMPFILE or /dev/shm on macOS: a builder there has no backing
++    // file, and so cannot publish an image.
++    None
++}
++
++#[cfg(target_os = "linux")]
+ fn backing_file(reserve: usize) -> Option<OwnedFd> {
+     let flags = rustix::fs::OFlags::TMPFILE | rustix::fs::OFlags::RDWR | rustix::fs::OFlags::CLOEXEC;
+     // HOST(rustix::file, pure): in-process memory: a builder backs its arena with an unlinked memory file
+@@ -807,9 +819,15 @@
+     words.check(at, len);
+     if let Some(backing) = BACKING.get().filter(|_| in_backing(at)) {
+         let offset = (at - words.start) as u64;
+-        let punch = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
+-        // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
+-        let _ = rustix::fs::fallocate(backing, punch, offset, len as u64);
++        #[cfg(target_os = "linux")]
++        {
++            let punch = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
++            // HOST(pure): in-process memory: punches holes in the arena's unlinked backing file, which no other process sees
++            let _ = rustix::fs::fallocate(backing, punch, offset, len as u64);
++        }
++        // Never reached off Linux: no backing file is made there.
++        #[cfg(not(target_os = "linux"))]
++        let _ = (backing, offset);
+     } else {
+         // UNSAFE(madvise on memory this module maps has no safe wrapper: rustix's is unsafe)
+         // SAFETY: the LEN bytes from AT are free pages of the arena

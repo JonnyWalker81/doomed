@@ -1,0 +1,110 @@
+//! Canonical records for metrics-bearing font instances.
+//!
+//! GNU `font_open_entity` reuses an opened entity at its pixel size when
+//! `cached_font_ok` permits it; `font_clear_cache` invalidates its observations.
+//! Here IDs survive for the resolver lifetime, while records expire only on a
+//! catalog transition. Keeping both states here prevents independent builders
+//! or cache-clearing paths from publishing conflicting records under one ID.
+
+use romacs_display_protocol::font::{
+    FontReplay, FontSlantKind, ResolvedFont, ResolvedFontAdvance, ResolvedFontId,
+    ResolvedFontIdentity,
+};
+use rustc_hash::FxHashMap;
+
+/// Builders provide observations, never the identity fields owned by the key.
+/// In particular, a builder cannot choose another ID, replay, or pixel size.
+pub struct FontInstanceProperties {
+    pub family: String,
+    pub full_name: Option<String>,
+    pub postscript_name: Option<String>,
+    pub weight: u16,
+    pub slant: FontSlantKind,
+    pub width: u16,
+    pub ascent_px: f32,
+    pub descent_px: f32,
+    pub space_advance_px: f32,
+    pub glyph_advance: ResolvedFontAdvance,
+    pub underline: romacs_display_protocol::font::FontUnderline,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FontInstanceKey {
+    identity: ResolvedFontIdentity,
+    replay: FontReplay,
+    pixel_size_bits: u32,
+}
+
+struct InternedFontInstance {
+    id: ResolvedFontId,
+    record: Option<ResolvedFont>,
+}
+
+#[derive(Default)]
+pub struct FontInstanceInterner {
+    instances: FxHashMap<FontInstanceKey, InternedFontInstance>,
+}
+
+impl FontInstanceInterner {
+    /// The font IDENTITY, REPLAY and `pixel_size` name, under the id it was
+    /// first interned with, or the next sequential id; its record observed
+    /// by OBSERVE if the catalog changed since or it is new.
+    ///
+    /// # Panics
+    ///
+    /// When the `u32` resolved font ID space is exhausted.
+    pub fn intern(
+        &mut self,
+        identity: ResolvedFontIdentity,
+        replay: FontReplay,
+        pixel_size: f32,
+        observe: impl FnOnce() -> FontInstanceProperties,
+    ) -> ResolvedFont {
+        let key = FontInstanceKey {
+            identity: identity.clone(),
+            replay: replay.clone(),
+            pixel_size_bits: pixel_size.to_bits(),
+        };
+        let next_id = u32::try_from(self.instances.len() + 1)
+            .expect("resolved font ID space exhausted");
+        let instance = self
+            .instances
+            .entry(key)
+            .or_insert_with(|| InternedFontInstance {
+                id: ResolvedFontId(next_id),
+                record: None,
+            });
+        instance
+            .record
+            .get_or_insert_with(|| {
+                let properties = observe();
+                ResolvedFont {
+                    id: instance.id,
+                    identity,
+                    replay,
+                    pixel_size,
+                    family: properties.family,
+                    full_name: properties.full_name,
+                    postscript_name: properties.postscript_name,
+                    weight: properties.weight,
+                    slant: properties.slant,
+                    width: properties.width,
+                    ascent_px: properties.ascent_px,
+                    descent_px: properties.descent_px,
+                    space_advance_px: properties.space_advance_px,
+                    glyph_advance: properties.glyph_advance,
+                    underline: properties.underline,
+                }
+            })
+            .clone()
+    }
+
+    /// Old frame snapshots retain their owned records; new observations reuse
+    /// the stable ID after a catalog change. Ordinary cache clears do not call
+    /// this, so request provenance cannot change a published record.
+    pub fn invalidate_catalog_records(&mut self) {
+        for instance in self.instances.values_mut() {
+            instance.record = None;
+        }
+    }
+}

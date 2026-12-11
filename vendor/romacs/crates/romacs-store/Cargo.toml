@@ -1,0 +1,17 @@
+[package]
+name = "romacs-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The buffer store: versioned text, properties, markers and overlays, as Rust data"
+
+[lints]
+workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+# The rows writer's publish slot: readers load the latest text, no lock.
+arc-swap = "1.9"
+memchr.workspace = true
+simdutf8 = "0.1"
+

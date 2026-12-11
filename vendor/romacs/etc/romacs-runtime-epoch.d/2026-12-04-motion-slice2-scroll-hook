@@ -1,0 +1,1 @@
+Add romacs--redisplay-scroll-functions wrapper in lisp/vm/prelude.el for redisplay and paint scroll-hook dispatch.

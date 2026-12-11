@@ -1,0 +1,1 @@
+The prelude's mapping functions walk a list with the special form romacs--map-list (map_list.rs), which the executable must know.

@@ -1,0 +1,131 @@
+error[E0277]: the trait bound `*mut u8: SnapshotSafe` is not satisfied
+ --> tests/snapshot_safe/fail/external_heap.rs:3:10
+  |
+3 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SnapshotSafe` is not implemented for `*mut u8`
+  |
+help: the trait `SnapshotSafe` is implemented for `u8`
+ --> $WORKSPACE/crates/romacs-snapshot/src/lib.rs
+  |
+  |               unsafe impl SnapshotSafe for $t {}
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  | / plain!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64, bool, char, (), str, String,
+  | |        std::path::PathBuf, std::path::Path, std::ffi::OsString, std::ffi::OsStr, std::time::Duration, std::time::SystemTime,
+  | |        std::num::NonZeroU32, std::num::NonZeroU64, std::num::NonZeroUsize, std::hash::RandomState,
+  | |        std::sync::atomic::AtomicBool, std::sync::atomic::AtomicU8, std::sync::atomic::AtomicU32,
+  | |        std::sync::atomic::AtomicU64, std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicI64);
+  | |__________________________________________________________________________________________________- in this macro invocation
+note: required by a bound in `Walk::<'o>::field`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema.rs
+  |
+  |     pub fn field<F: crate::SnapshotSafe + Schema>(&mut self, name: &'static str, value: &F) {
+  |                     ^^^^^^^^^^^^^^^^^^^ required by this bound in `Walk::<'o>::field`
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` which comes from the expansion of the macro `plain` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `*mut u8: Schema` is not satisfied
+ --> tests/snapshot_safe/fail/external_heap.rs:3:10
+  |
+3 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Schema` is not implemented for `*mut u8`
+  |
+help: the trait `Schema` is implemented for `u8`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema/impls.rs
+  |
+  |               impl Schema for $t {
+  |               ^^^^^^^^^^^^^^^^^^
+...
+  | / leaves!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64, bool, char, (),
+  | |         std::time::Duration, std::time::SystemTime, std::num::NonZeroU32, std::num::NonZeroU64, std::num::NonZeroUsize,
+  | |         std::hash::RandomState, rustc_hash::FxBuildHasher, foldhash::fast::FixedState,
+  | |         romacs_store::Key, romacs_store::AnchorId, romacs_store::Bias);
+  | |______________________________________________________________________- in this macro invocation
+note: required by a bound in `Walk::<'o>::field`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema.rs
+  |
+  |     pub fn field<F: crate::SnapshotSafe + Schema>(&mut self, name: &'static str, value: &F) {
+  |                                           ^^^^^^ required by this bound in `Walk::<'o>::field`
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` which comes from the expansion of the macro `leaves` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NonNull<u8>: SnapshotSafe` is not satisfied
+ --> tests/snapshot_safe/fail/external_heap.rs:3:10
+  |
+3 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SnapshotSafe` is not implemented for `NonNull<u8>`
+  |
+  = help: the following other types implement trait `SnapshotSafe`:
+            ()
+            (A, B)
+            (A, B, C)
+            (A, B, C, D)
+            (A, B, C, D, E)
+            (A, B, C, D, E, F)
+            (A, B, C, D, E, F, G)
+            (A,)
+          and $N others
+note: required by a bound in `Walk::<'o>::field`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema.rs
+  |
+  |     pub fn field<F: crate::SnapshotSafe + Schema>(&mut self, name: &'static str, value: &F) {
+  |                     ^^^^^^^^^^^^^^^^^^^ required by this bound in `Walk::<'o>::field`
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NonNull<u8>: Schema` is not satisfied
+ --> tests/snapshot_safe/fail/external_heap.rs:3:10
+  |
+3 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Schema` is not implemented for `NonNull<u8>`
+  |
+  = help: the following other types implement trait `Schema`:
+            ()
+            (A, B)
+            (A, B, C)
+            (A, B, C, D)
+            (A, B, C, D, E)
+            (A, B, C, D, E, F)
+            (A, B, C, D, E, F, G)
+            (A,)
+          and $N others
+note: required by a bound in `Walk::<'o>::field`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema.rs
+  |
+  |     pub fn field<F: crate::SnapshotSafe + Schema>(&mut self, name: &'static str, value: &F) {
+  |                                           ^^^^^^ required by this bound in `Walk::<'o>::field`
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `*mut u8: Schema` is not satisfied
+ --> tests/snapshot_safe/fail/external_heap.rs:3:10
+  |
+3 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Schema` is not implemented for `*mut u8`
+  |
+help: the trait `Schema` is implemented for `u8`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema/impls.rs
+  |
+  |               impl Schema for $t {
+  |               ^^^^^^^^^^^^^^^^^^
+...
+  | / leaves!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64, bool, char, (),
+  | |         std::time::Duration, std::time::SystemTime, std::num::NonZeroU32, std::num::NonZeroU64, std::num::NonZeroUsize,
+  | |         std::hash::RandomState, rustc_hash::FxBuildHasher, foldhash::fast::FixedState,
+  | |         romacs_store::Key, romacs_store::AnchorId, romacs_store::Bias);
+  | |______________________________________________________________________- in this macro invocation
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` which comes from the expansion of the macro `leaves` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `NonNull<u8>: Schema` is not satisfied
+ --> tests/snapshot_safe/fail/external_heap.rs:3:10
+  |
+3 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Schema` is not implemented for `NonNull<u8>`
+  |
+  = help: the following other types implement trait `Schema`:
+            ()
+            (A, B)
+            (A, B, C)
+            (A, B, C, D)
+            (A, B, C, D, E)
+            (A, B, C, D, E, F)
+            (A, B, C, D, E, F, G)
+            (A,)
+          and $N others
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)

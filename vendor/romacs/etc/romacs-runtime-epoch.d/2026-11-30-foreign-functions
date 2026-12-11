@@ -1,0 +1,1 @@
+lisp/romacs-foreign.el and lisp/documents/ call the foreign-* primitives and romacs-device-scale.

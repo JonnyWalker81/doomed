@@ -1,0 +1,1 @@
+keyboard.el calls the Rust command step, prologue, turn and top primitives; the typing primitives are gone

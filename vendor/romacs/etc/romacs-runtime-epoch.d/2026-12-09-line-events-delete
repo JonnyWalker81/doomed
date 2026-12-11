@@ -1,0 +1,1 @@
+replace.el deletes a line plan's later spans through romacs--line-events-delete

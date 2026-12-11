@@ -1,0 +1,132 @@
+[package]
+name = "romacs-vm"
+version.workspace = true
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Lexical Elisp reader, register compiler and runtime for romacs"
+
+# Deliberately isolated: no inherited evaluator or workspace build graph.
+[dependencies]
+romacs-brand = { path = "../romacs-brand" }
+romacs-keeper = { path = "../romacs-keeper" }
+romacs-record = { path = "../romacs-record" }
+romacs-remote = { path = "../romacs-remote" }
+romacs-remote-proto = { path = "../romacs-remote-proto" }
+romacs-layout-input = { path = "../romacs-layout-input" }
+romacs-display-protocol = { path = "../romacs-display-protocol" }
+romacs-face = { path = "../romacs-face" }
+romacs-regex = { path = "../romacs-regex" }
+romacs-snapshot = { path = "../romacs-snapshot" }
+romacs-store = { path = "../romacs-store" }
+romacs-json = { path = "../romacs-json" }
+# Pure-Rust hunspell checker (src/spell/); agrees with libhunspell on en_US and
+# on the polytonic el_GR dictionary except hunspell's final-sigma bug.
+spellbook = "=0.4.2"
+# NFC for words typed with combining marks: no dictionary accepts NFD.
+icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+unicode-script.workspace = true
+unicode-general-category.workspace = true
+serde.workspace = true
+romacs-core = { path = "../romacs-core" }
+romacs-allocator.workspace = true
+romacs-logo = { path = "../romacs-logo" }
+# Romacs Icons' glyph names (prims/icons.rs).
+romacs-icon-font = { path = "../romacs-icon-font" }
+serde_json = "1"
+num-bigint = "0.4"
+num-integer = "0.1"
+stacker.workspace = true
+libc.workspace = true
+# The safe system-call layer host.rs calls through; host/sys.rs holds the
+# C library calls it lacks.
+rustix = { workspace = true, features = ["event", "fs", "net", "param", "pipe", "process", "mm", "pty", "rand", "system", "termios", "thread", "time"] }
+sha2 = "0.11"
+# xxh3: the fast content hash of mapped library segments (world::arena).
+twox-hash = { version = "2.1", default-features = false, features = ["xxhash3_128", "std"] }
+# fns.c secure-hash: MD5 and SHA-1 (SHA-3 is crate::digest).
+md-5 = "0.11"
+sha1 = "0.11"
+# Wipes the password store's plaintext copies in Rust (src/pass/, src/prims/pass.rs).
+zeroize = "1.9"
+# decompress.c zlib-decompress-region: raw DEFLATE under hand-parsed gzip/zlib framing.
+flate2.workspace = true
+unicode-segmentation = "1.13.2"
+# Narrow ICU4X casing provider: simple scalar + contextual full-string Unicode.
+icu_casemap = "=2.3.0"
+icu_locale_core = "=2.3.0"
+writeable = "=0.6.4"
+# FxHash for maps keyed by VM-allocated slots and ids; foldhash, seeded per
+# map, for maps keyed by names that Lisp, files and the network supply.
+rustc-hash = "2"
+foldhash = "0.2"
+# The vectorised newline search that finds where rows end (src/redisplay.rs).
+memchr.workspace = true
+# fzf scoring split across threads over many candidates (src/fzf.rs), and the
+# collector's threads (src/gc_mark.rs), which share chunks through a deque.
+rayon = "1.12"
+crossbeam-deque.workspace = true
+# CommonMark with GFM tables, for romacs-markdown (src/markdown/): pure Rust.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+# FSRS, the scheduler Anki uses, for Gnosis (src/prims/fsrs.rs).
+fsrs = "=6.6.1"
+# SQLite for sqlite.c's primitives, built from the bundled amalgamation.
+libsqlite3-sys = { version = "0.38", features = ["bundled"] }
+# gnutls.c's TLS client sessions (src/tls.rs), on the ring provider the
+# workspace's rustls already builds.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+# The tree-sitter runtime behind treesit.c's primitives (statically linked;
+# grammars are dlopened as GNU does).
+tree-sitter = "=0.27.0"
+tree-sitter-language.workspace = true
+# dlopen of grammar libraries (treesit/native.rs), as GNU dynlib.c.
+libloading = "0.8"
+# Calls through C signatures Lisp names (foreign/native.rs), built from its
+# bundled source.
+libffi = "5.3"
+# A world image's header read from its bytes (world/arena.rs).
+bytemuck = { workspace = true, features = ["min_const_generics"] }
+# errno around wcscoll_l, which reports through it alone (locale_info.rs).
+errno = "0.3"
+# _exit(2), safe and async-signal-safe (host/sys.rs exit_at_once).
+signal-hook = { version = "0.4", default-features = false }
+
+[build-dependencies]
+sha2 = "0.11"
+
+[features]
+# Test-only hooks: the world store's pause (world::store::pause_for_test)
+# and the count of stores into shared declaration tables
+# (`declaration_stores`). Only test targets enable it, through the
+# dev-dependency on this crate below.
+test-hooks = []
+# The safepoint-gap probe (src/gap_probe.rs): a test build's record of the
+# spans no quit poll reaches. Off in every shipped build.
+safepoint-gap-probe = []
+
+[dev-dependencies]
+# This crate with its test hooks, for its own tests.
+romacs-vm = { path = ".", features = ["test-hooks"] }
+# For tests that must drive the REAL producer chain: VM to frame_snapshot to
+# layout_frame to display_apply_layout to (window-end). A dev-dependency keeps
+# this out of the shipped graph. Without it such a test can only live outside
+# the repository, where it rots unrun.
+romacs-layout = { path = "../romacs-layout" }
+# Exercise raw queries with the same ABI tables as the editor.
+romacs-grammars = { path = "../romacs-grammars" }
+# Compile-fail proofs that the heap boundary is a type property (tests/compile_boundaries.rs).
+trybuild = "1.0"
+# The derive the compile-fail proofs of the snapshot contract use, which names this crate.
+romacs-snapshot = { path = "../romacs-snapshot" }
+# Test sources made when the tests build: the module lists of the `all`
+# (tests/all/main.rs) and `gnu` targets.
+romacs-vm-test-build = { path = "../romacs-vm-test-build" }
+tempfile.workspace = true
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[lints]
+workspace = true

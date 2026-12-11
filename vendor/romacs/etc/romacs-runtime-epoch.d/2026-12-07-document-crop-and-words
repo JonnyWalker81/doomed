@@ -1,0 +1,1 @@
+Document queries: (picture PAGE WIDTH FILE [RECT]) answers :area, (words PAGE [RECT]) answers :words and :lines, and search boxes are (PAGE RECT HIT).

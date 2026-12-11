@@ -1,0 +1,1 @@
+The browser primitives (prims/browser.rs) and lisp/browser/romacs-browser.el arrive together, and the idle round calls romacs--browser-dispatch

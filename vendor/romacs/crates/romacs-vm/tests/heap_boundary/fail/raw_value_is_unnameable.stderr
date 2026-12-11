@@ -1,0 +1,11 @@
+error[E0603]: struct `Value` is private
+ --> tests/heap_boundary/fail/raw_value_is_unnameable.rs:2:16
+  |
+2 | use romacs_vm::Value;
+  |                ^^^^^ private struct
+  |
+note: the struct `Value` is defined here
+ --> src/lib.rs
+  |
+  |     NameState, RECENT_KEYS, RecentKey, SpecialKind, TreesitRedisplay, Value, VariableRedirect,
+  |                                                                       ^^^^^

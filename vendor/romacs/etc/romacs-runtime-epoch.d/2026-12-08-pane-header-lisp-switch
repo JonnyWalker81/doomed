@@ -1,0 +1,1 @@
+Pane headers replace the status bar: romacs--status-bar-text/target/click and the romacs-status-bar-* frame parameters are gone; romacs--pane-header-text and romacs--pane-header-string-at serve romacs-pane-header.el, which replaces romacs-mode-line.el.

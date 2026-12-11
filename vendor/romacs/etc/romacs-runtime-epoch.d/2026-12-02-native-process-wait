@@ -1,0 +1,1 @@
+romacs--wait-reading-process-output, romacs--drain-process and accept-process-output become native primitives (prims/process_wait.rs); their Lisp definitions in lisp/vm/subprocess.el are gone.

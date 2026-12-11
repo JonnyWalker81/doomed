@@ -1,0 +1,18 @@
+# The upstream files Romacs Icons is built from (crates/romacs-icon-font),
+# each by its SHA-256: the build refuses any other.  Both come from Nerd
+# Fonts' release v3.4.0 (https://github.com/ryanoasis/nerd-fonts):
+#
+#   SymbolsNerdFontMono-Regular.ttf, unchanged from the release archive
+#   NerdFontsSymbolsOnly.tar.xz
+#   (https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz,
+#   SHA-256 7f8c090da3b0eaa7108646bf34cbbb6ed13d5358a72460522108b06c7ecd716a
+#   as the release's SHA-256.txt gives it).  nerd-icons.el ships the same
+#   file as fonts/NFM.ttf.
+#
+#   glyphnames.json, unchanged from the v3.4.0 tag
+#   (https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/glyphnames.json):
+#   each glyph's name and codepoint, the names nerd-icons.el's tables use.
+#
+# romacs.svg, the R, is Romacs's own (assets/icons/LICENSE).
+SymbolsNerdFontMono-Regular.ttf f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60
+glyphnames.json e2d10d23f5bff0bd6f0676e9b01d9789fcdc656de7b498a2955c27716ea4439c

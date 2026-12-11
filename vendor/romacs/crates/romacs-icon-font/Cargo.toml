@@ -1,0 +1,25 @@
+[package]
+name = "romacs-icon-font"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Romacs Icons, Romacs's icon font, and its glyphs' names, built from assets/icons when the package builds"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+# Symbols Nerd Font Mono's tables in, each table's bytes out; build.rs lays
+# out the font file around them.
+allsorts.workspace = true
+# The outlines' exact bounds, and the R's drawing.
+kurbo.workspace = true
+svgtypes.workspace = true
+# glyphnames.json, and the upstream files' SHA-256.
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+# The built font's tables, read back, and its build-time SHA-256 verified.
+allsorts.workspace = true
+sha2.workspace = true

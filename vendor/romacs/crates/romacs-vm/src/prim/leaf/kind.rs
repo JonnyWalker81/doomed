@@ -1,0 +1,81 @@
+//! The storage kind of a Value (`Leaf::kind`), and the type `type-of`
+//! names for it.
+
+/// Storage kinds, including VM-internal cells and the unbound sentinel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Symbol,
+    Integer,
+    Bignum,
+    Cons,
+    Closure,
+    Cell,
+    Subr,
+    Unbound,
+    Float,
+    String,
+    Bytes,
+    Vector,
+    BoolVector,
+    Record,
+    Buffer,
+    Marker,
+    Overlay,
+    ByteBuffer,
+    HashTable,
+    Obarray,
+    SyntaxTable,
+    CharTable,
+    SubCharTable,
+    Window,
+    Frame,
+    Terminal,
+    WindowConfiguration,
+    Sqlite,
+    Process,
+    Finalizer,
+    SymbolWithPos,
+    Backing,
+    TreesitParser,
+    TreesitNode,
+    TreesitQuery,
+    Invalid,
+}
+impl Kind {
+    /// What `type-of` names a value of this kind: None for a record,
+    /// whose type is its own slot, and for what is no Lisp object.
+    pub(crate) fn type_name(self) -> Option<crate::known::Known> {
+        use crate::known::Known as T;
+        Some(match self {
+            Kind::Integer | Kind::Bignum => T::Integer,
+            Kind::Symbol => T::Symbol,
+            Kind::Float => T::Float,
+            Kind::Cons => T::Cons,
+            Kind::String | Kind::Bytes => T::String,
+            Kind::Vector => T::Vector,
+            Kind::BoolVector => T::BoolVector,
+            Kind::Buffer | Kind::ByteBuffer => T::Buffer,
+            Kind::Marker => T::Marker,
+            Kind::Overlay => T::Overlay,
+            Kind::HashTable => T::HashTable,
+            Kind::Obarray => T::Obarray,
+            Kind::SyntaxTable | Kind::CharTable => T::CharTable,
+            Kind::SubCharTable => T::SubCharTable,
+            Kind::Window => T::Window,
+            Kind::Frame => T::Frame,
+            Kind::Terminal => T::Terminal,
+            Kind::WindowConfiguration => T::WindowConfiguration,
+            Kind::Sqlite => T::Sqlite,
+            Kind::Process => T::Process,
+            Kind::Finalizer => T::Finalizer,
+            Kind::SymbolWithPos => T::SymbolWithPos,
+            Kind::Backing => T::Backing,
+            Kind::TreesitParser => T::TreesitParser,
+            Kind::TreesitNode => T::TreesitNode,
+            Kind::TreesitQuery => T::TreesitQuery,
+            Kind::Subr => T::Subr,
+            Kind::Closure => T::InterpretedFunction,
+            Kind::Record | Kind::Cell | Kind::Unbound | Kind::Invalid => return None,
+        })
+    }
+}

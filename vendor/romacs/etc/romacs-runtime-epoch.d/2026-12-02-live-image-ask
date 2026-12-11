@@ -1,0 +1,1 @@
+lisp/vm/live-image.el's romacs--live-image-ask is called by the GUI's wait once Vm::live_image_due says an image is due (romacs--live-image-idle is gone); a live image's worker is started with --world STORE KEY --live-image FILE GENERATION; and a spawn chooses its zygote by romacs--live-image-generation.

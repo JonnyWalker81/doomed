@@ -1,0 +1,80 @@
+use std::{env, fs, path::PathBuf};
+
+fn main() {
+    #[cfg(feature = "bindgen")]
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+
+    #[cfg(feature = "bindgen")]
+    generate_bindings(&out_dir);
+
+    let mut config = cc::Build::new();
+
+    let manifest_path = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let include_path = manifest_path.join("include");
+    let src_path = manifest_path.join("src");
+    for entry in fs::read_dir(&src_path).unwrap() {
+        let entry = entry.unwrap();
+        let path = src_path.join(entry.file_name());
+        println!("cargo:rerun-if-changed={}", path.to_str().unwrap());
+    }
+
+    config
+        .std("c11")
+        .flag_if_supported("-fvisibility=hidden")
+        .flag_if_supported("-Wshadow")
+        .flag_if_supported("-Wno-unused-parameter")
+        .flag_if_supported("-Wno-incompatible-pointer-types")
+        .include(&src_path)
+        .include(&include_path)
+        .define("_POSIX_C_SOURCE", "200112L")
+        .define("_DEFAULT_SOURCE", None)
+        .define("_BSD_SOURCE", None)
+        .define("_DARWIN_C_SOURCE", None)
+        .warnings(false)
+        .file(src_path.join("lib.c"))
+        .compile("tree-sitter");
+
+    println!("cargo:include={}", include_path.display());
+}
+
+#[cfg(feature = "bindgen")]
+fn generate_bindings(out_dir: &std::path::Path) {
+    use std::str::FromStr;
+
+    use bindgen::RustTarget;
+
+    const HEADER_PATH: &str = "include/tree_sitter/api.h";
+
+    println!("cargo:rerun-if-changed={HEADER_PATH}");
+
+    let no_copy = [
+        "TSInput",
+        "TSLanguage",
+        "TSLookaheadIterator",
+        "TSParser",
+        "TSTree",
+    ];
+
+    let rust_version = env!("CARGO_PKG_RUST_VERSION");
+
+    let bindings = bindgen::Builder::default()
+        .header(HEADER_PATH)
+        .layout_tests(false)
+        .allowlist_type("^TS.*")
+        .allowlist_function("^ts_.*")
+        .allowlist_var("^TREE_SITTER.*")
+        .no_copy(no_copy.join("|"))
+        .prepend_enum_name(false)
+        .use_core()
+        .rust_target(RustTarget::from_str(rust_version).unwrap())
+        .generate()
+        .expect("Failed to generate bindings");
+
+    let bindings_rs = out_dir.join("bindings.rs");
+    bindings.write_to_file(&bindings_rs).unwrap_or_else(|_| {
+        panic!(
+            "Failed to write bindings into path: {}",
+            bindings_rs.display()
+        )
+    });
+}

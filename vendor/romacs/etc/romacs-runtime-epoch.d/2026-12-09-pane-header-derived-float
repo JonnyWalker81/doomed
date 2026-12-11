@@ -1,0 +1,1 @@
+Pane headers read the buffer-local `romacs-pane-header--derived' (`float') under a `romacs-pane-header' of `auto', which `romacs-pane-header-float-modes' now sets instead of `romacs-pane-header' itself.

@@ -1,0 +1,1 @@
+keyboard.el returns a user signal observed during a batch input wait to read_char

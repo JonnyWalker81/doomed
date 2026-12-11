@@ -1,0 +1,1 @@
+Remove lisp/vm/window-scroll.el and helper primitives; scroll-up, scroll-down, recenter, and move-to-window-line are native over romacs-layout pure queries.

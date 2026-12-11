@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/heap_boundary/fail/fixed_cannot_be_forged.rs:4:13
+  |
+4 |     let _ = romacs_vm::Fixed(8);
+  |             ^^^^^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/handle.rs
+  |
+  | pub struct Fixed(Value);
+  |                  ^^^^^ private field

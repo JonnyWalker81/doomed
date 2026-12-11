@@ -1,0 +1,1 @@
+romacs--agent-rows-all returns a bare row list and romacs--agent-rows-candidates filters visible roots in Rust; single-source disk rows require this build.

@@ -1,0 +1,1 @@
+lisp/vm/live-image.el is a prelude over the new romacs--live-image-* primitives, which the GUI's idle form and a --live-image worker call.

@@ -1,0 +1,7 @@
+Romacs is a modified version of GNU Emacs.  Files inherited from GNU Emacs
+keep their copyright and licence notices.  Romacs is not affiliated with the
+Free Software Foundation or the GNU Project.
+
+Romacs also draws inspiration from Neomacs
+(https://github.com/eval-exec/neomacs) and may share parts around its display
+stack.

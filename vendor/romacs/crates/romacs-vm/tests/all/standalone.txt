@@ -1,0 +1,15 @@
+# Test files that cannot be a module of `all`, one `FILE: reason` a line.
+# Each stays a test target of its own, which a check runs beside `all`
+# (tools/lib/test_modules.py targets).
+anchors_alloc: installs a #[global_allocator], and an executable has one
+o7m_budget_alloc: installs a #[global_allocator], and an executable has one
+trigger_check_alloc: installs a #[global_allocator], and an executable has one
+overlay_queries_alloc: installs a #[global_allocator], and an executable has one
+live_image: installs a #[global_allocator], and an executable has one
+primitive_call_cost: counts instructions, and another test's char-table write renews a syntax table's flat view mid-measurement
+success_allocations: installs a #[global_allocator], and an executable has one
+world_image: installs a #[global_allocator], and an executable has one
+treesit_shared_graphs: registers the bundled grammars for its process, which then shadow the system grammars other tests load
+apply_alloc: installs a #[global_allocator], and an executable has one
+insert_alloc: installs a #[global_allocator], and an executable has one
+arena_settle: installs a #[global_allocator], and an executable has one

@@ -1,0 +1,1 @@
+Pane headers read the frame parameter `romacs-pane-header-header-line' (`embed', `below', `replace') and `romacs-pane-header' values `embed', `below', `replace'; a header line shows on the pane header's right by default (built-in segment `header-line').

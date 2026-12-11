@@ -1,0 +1,1 @@
+Terminal protocol v3 rework: romacs--term-configure-passthrough, romacs--term-drain-events, romacs--term-send-mouse, romacs-term--on-events, romacs-keeper-release, romacs-keeper-protocol-version, and single-buffer alternate screen.

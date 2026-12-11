@@ -1,0 +1,1 @@
+replace.el and sort.el apply the line commands' native plans (romacs--line-events, romacs--duplicate-line-events, romacs--line-events-check).

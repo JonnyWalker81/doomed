@@ -1,0 +1,1 @@
+Native file watcher primitives (prims/file_watch.rs) and idle drain for filenotify.el and autorevert.el.

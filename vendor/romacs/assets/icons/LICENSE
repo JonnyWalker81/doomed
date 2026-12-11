@@ -1,0 +1,72 @@
+Romacs's icons: Romacs Icons (RomacsIcons.ttf), which crates/romacs-icon-font
+builds from the files in this directory, and those files.
+
+SymbolsNerdFontMono-Regular.ttf and glyphnames.json are Nerd Fonts' (release
+v3.4.0, https://github.com/ryanoasis/nerd-fonts), unchanged; sources.txt
+records where each came from and its SHA-256.  Nerd Fonts' own work is
+Copyright (c) 2014 Ryan L McIntyre under the MIT License (below); Nerd
+Fonts' licence audit (license-audit.md at v3.4.0) gives Symbols Nerd Font
+as MIT.  The font assembles glyph sets, each under its own licence, which
+applies to its glyphs wherever they are:
+
+  Material Design Icons (md)   Pictogrammers, https://pictogrammers.com:
+                               Apache License 2.0 (LICENSE-Apache-2.0.txt).
+  Font Awesome (fa)            Fonticons, Inc., https://fontawesome.com:
+                               the icons under CC BY 4.0
+                               (https://creativecommons.org/licenses/by/4.0/).
+  Codicons (cod)               Microsoft Corporation,
+                               https://github.com/microsoft/vscode-codicons:
+                               CC BY 4.0
+                               (https://creativecommons.org/licenses/by/4.0/).
+  Weather Icons (weather)      Erik Flowers, https://erikflowers.github.io/weather-icons:
+                               SIL Open Font License 1.1 (../fonts/OFL.txt).
+  Pomicons (pom)               Copyright (c) 2021, Gabriele Lana:
+                               SIL Open Font License 1.1 (../fonts/OFL.txt).
+  Devicons (dev)               Devicon 2.16.0, Copyright (c) 2015 konpa,
+                               https://devicon.dev: MIT.
+  Octicons (oct)               Copyright (c) 2023 GitHub Inc.: MIT.
+  Seti-UI and Nerd Fonts'      Seti-UI Copyright (c) 2014 Jesse Weed, Nerd Fonts'
+  own (seti, custom)           own glyphs Copyright (c) 2014 Ryan L McIntyre: MIT.
+  Font Awesome Extension (fae) Copyright (c) 2017 André Luiz Gava: MIT.
+  IEC Power Symbols (iec)      Copyright (c) 2013 Joe Loughry: MIT.
+  Powerline Symbols (pl)       Copyright 2013 Kim Silkebækken and other
+                               contributors: MIT.
+  Powerline Extra (ple)        Copyright (c) 2016 Ryan L McIntyre: MIT.
+  Font Logos (linux)           Lukas W, https://github.com/Lukas-W/font-logos:
+                               the Unlicense.
+
+Romacs Icons is a Modified Version of Symbols Nerd Font Mono: each glyph
+scaled and placed in one text column by crates/romacs-icon-font, and the R
+added.  Because it carries glyphs under the SIL Open Font License 1.1, it is
+distributed under that licence as a whole (../fonts/OFL.txt), each glyph set
+under its own licence above as well.  The brand logos among the glyphs
+(Devicons, Font Awesome's brands, Font Logos) stay their owners' trademarks.
+
+romacs.svg is Romacs's own: the R of the Romacs mark
+(crates/romacs-display-runtime/assets/window-icon.svg), part of Romacs and
+offered in this font under the SIL Open Font License 1.1 as well.
+
+sources.txt and the build are Romacs's, under the GNU General Public
+License, version 3 or (at your option) any later version (see COPYING).
+
+The MIT License text, for the MIT sets above (each set's copyright notice
+as given there):
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the
+  "Software"), to deal in the Software without restriction, including
+  without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to
+  the following conditions:
+
+  The above copyright notice and this permission notice shall be included
+  in all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+  OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+  CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+  TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+  SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

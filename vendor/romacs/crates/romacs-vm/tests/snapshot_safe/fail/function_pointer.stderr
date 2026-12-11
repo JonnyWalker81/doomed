@@ -1,0 +1,33 @@
+error[E0277]: the trait bound `fn(): SnapshotSafe` is not satisfied
+ --> tests/snapshot_safe/fail/function_pointer.rs:2:10
+  |
+2 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SnapshotSafe` is not implemented for `fn()`
+  |
+note: required by a bound in `Walk::<'o>::field`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema.rs
+  |
+  |     pub fn field<F: crate::SnapshotSafe + Schema>(&mut self, name: &'static str, value: &F) {
+  |                     ^^^^^^^^^^^^^^^^^^^ required by this bound in `Walk::<'o>::field`
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `fn(): Schema` is not satisfied
+ --> tests/snapshot_safe/fail/function_pointer.rs:2:10
+  |
+2 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Schema` is not implemented for `fn()`
+  |
+note: required by a bound in `Walk::<'o>::field`
+ --> $WORKSPACE/crates/romacs-snapshot/src/schema.rs
+  |
+  |     pub fn field<F: crate::SnapshotSafe + Schema>(&mut self, name: &'static str, value: &F) {
+  |                                           ^^^^^^ required by this bound in `Walk::<'o>::field`
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `fn(): Schema` is not satisfied
+ --> tests/snapshot_safe/fail/function_pointer.rs:2:10
+  |
+2 | #[derive(romacs_snapshot::Snapshot)]
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Schema` is not implemented for `fn()`
+  |
+  = note: this error originates in the derive macro `romacs_snapshot::Snapshot` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,1 @@
+romacs--read-batch-input ends input at once under romacs--queue-transport, which romacs--transport-command (romacs--run-transport-command, Vm::command_keys) binds

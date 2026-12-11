@@ -1,0 +1,1 @@
+romacs-insert-rows takes a fifth OPTIONS element on each column (:gap :cut :elide :borrow :ltr :under :pad :whole), trims stacked dots before an ellipsis and prints plain category buttons natively.

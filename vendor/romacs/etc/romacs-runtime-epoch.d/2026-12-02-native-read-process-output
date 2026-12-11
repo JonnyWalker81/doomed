@@ -1,0 +1,1 @@
+romacs--read-process-output becomes a native primitive (prims/process_read.rs); what its Lisp did after the read is romacs--handle-process-output in lisp/vm/subprocess.el.
