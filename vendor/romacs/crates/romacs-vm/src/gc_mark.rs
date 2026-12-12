@@ -191,6 +191,11 @@ impl<'a> Seen<'a> {
             HashTable(t) => t.strong_slots().map_or(Seen::Other, |(keys, values)| Seen::Table(keys, values)),
             SyntaxTable(_) | Sqlite(_) | Backing(_) | FileChunks(_) => Seen::Inert,
             Finalizer(function) | SymbolWithPos(function, _) => Seen::Finalizer(*function),
+            // A module function's closure; a user pointer holds no Value.
+            Module(native) => match &**native {
+                crate::module::Native::Function(f) => Seen::Finalizer(f.closure),
+                crate::module::Native::UserPtr { .. } => Seen::Inert,
+            },
             Buffer(_) | ByteBuffer(_) => Seen::Buffer,
             // Each kind is named, so a new one is classified before it compiles.
             Window(_) | Frame(_) | Terminal(_) | WindowConfiguration(_) | Treesit(_) | Process(_) | CharTable(_)

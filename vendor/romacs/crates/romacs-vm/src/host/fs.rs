@@ -328,7 +328,7 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<ReadDir> {
     }
     let path = path.as_ref();
     match result {
-        Ok(entries) if keyed_path(path, "listing") => Ok(ReadDir(entries, Some(Listing { path: path_json(path), names: Vec::new(), end: None }))),
+        Ok(entries) if keyed_path(path, "listing") => Ok(ReadDir(entries, Some(Listing { path: path_json(path), names: Vec::new(), end: None, matching: None }))),
         Ok(entries) => Ok(ReadDir(entries, None)),
         Err(e) => {
             if keyed_path(path, "listing") {
@@ -347,6 +347,25 @@ struct Listing {
     path: Json,
     names: Vec<Json>,
     end: Option<Json>,
+    /// The regexp its reader kept only the matching names of, and whether
+    /// it sorted them (`ReadDir::matching`).
+    matching: Option<(Json, bool)>,
+}
+
+impl ReadDir {
+    /// This listing's reader keeps only the names PATTERN, an Emacs regexp
+    /// in internal bytes, matches case-sensitively, sorted when SORTED
+    /// (`directory-files' with MATCH): its record says so, and a launch asks
+    /// whether those names are the same, not the whole listing
+    /// (`record::same_fact`). A pattern the launcher cannot match as the
+    /// reader did (not ASCII, or asking a syntax table) leaves the whole
+    /// listing keyed.
+    pub fn matching(mut self, pattern: &[u8], sorted: bool) -> Self {
+        if let Some(listing) = self.1.as_mut() && super::record::listing_pattern(pattern).is_some() {
+            listing.matching = Some((encoded(pattern), sorted));
+        }
+        self
+    }
 }
 
 impl Iterator for ReadDir {
@@ -370,7 +389,12 @@ impl Drop for ReadDir {
     fn drop(&mut self) {
         if let Some(listing) = self.1.take() {
             let terminal = listing.end.unwrap_or_else(|| json!("stopped"));
-            record("dir-list", json!({"path": listing.path, "open": "ok", "names": listing.names, "terminal": terminal}));
+            let mut fact = json!({"path": listing.path, "open": "ok", "names": listing.names, "terminal": terminal});
+            if let Some((pattern, sorted)) = listing.matching {
+                fact["match"] = pattern;
+                fact["sorted"] = json!(sorted);
+            }
+            record("dir-list", fact);
         }
     }
 }

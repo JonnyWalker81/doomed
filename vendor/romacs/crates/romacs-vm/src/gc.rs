@@ -1135,6 +1135,7 @@ impl Vm {
         fn object_storage_bytes(o: &data::Object, capacity: bool, native_nodes: &mut HashSet<usize>) -> usize {
             match o {
                 data::Object::Float(_) | data::Object::Finalizer(_) | data::Object::SymbolWithPos(..) | data::Object::Backing(_) | data::Object::Free => 0,
+                data::Object::Module(_) => size_of::<crate::module::Native>(),
                 data::Object::Bignum(n) => size_of_val(n.limbs()),
                 data::Object::Window(w) => w.storage_bytes(),
                 data::Object::Frame(f) => f.storage_bytes(),
@@ -1627,6 +1628,7 @@ impl Vm {
                     data::Object::Sqlite(_) | data::Object::Backing(_) | data::Object::FileChunks(_) | data::Object::Free => {}
                     data::Object::Treesit(t) => t.visit_values(&mut |v| rewrite(v)),
                     data::Object::Finalizer(function) | data::Object::SymbolWithPos(function, _) => rewrite(function),
+                    data::Object::Module(native) => native.visit_values(&mut |v| rewrite(v)),
                     data::Object::Process(p) => p.visit_values(&mut |v| rewrite(v)),
                     data::Object::Buffer(t) => t.visit_values(&mut |v| rewrite(v)),
                     data::Object::ByteBuffer(t) => t.visit_values(&mut |v| rewrite(v)),

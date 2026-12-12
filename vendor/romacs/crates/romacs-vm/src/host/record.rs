@@ -563,8 +563,22 @@ pub(super) fn decoded(field: &Json) -> Option<Vec<u8>> {
 /// copy that drops mtimes changes it.
 // HOST(pure): the world build's recorder: thread-local state, no host access
 pub fn same_fact(recorded: &Json, now: &Json) -> bool {
+    let pattern = (recorded["kind"] == "dir-list").then(|| decoded(&recorded["match"]).and_then(|p| listing_pattern(&p))).flatten();
+    let sorted = recorded["sorted"] == true;
     let placeless = |record: &Json| {
         let mut record = record.clone();
+        // A listing whose reader kept only the names a regexp matches
+        // (`ReadDir::matching`): those names, as the reader saw them.
+        if let Some(pattern) = &pattern && let Some(fields) = record.as_object_mut() {
+            fields.remove("match");
+            fields.remove("sorted");
+            if let Some(Json::Array(names)) = fields.get_mut("names") {
+                names.retain(|name| decoded(name).is_none_or(|name| listing_matches(pattern, &name)));
+                if sorted {
+                    names.sort_by_key(|name| decoded(name).unwrap_or_default());
+                }
+            }
+        }
         if record["kind"] == "probe" && matches!(record["probe"].as_str(), Some("stat" | "lstat" | "fstat"))
             && let Some(result) = record["result"].as_object_mut() {
             result.remove("dev");
@@ -574,6 +588,27 @@ pub fn same_fact(recorded: &Json, now: &Json) -> bool {
         record
     };
     recorded == now || placeless(recorded) == placeless(now)
+}
+
+/// PATTERN, the regexp a listing's reader matched names with, compiled
+/// as the reader matched them (case-sensitively, `directory-files'), when
+/// the launcher can: an ASCII pattern that asks no syntax table (`\\w',
+/// `\\s-', word and symbol boundaries, categories), whose answer is the
+/// same in any buffer.
+pub(crate) fn listing_pattern(pattern: &[u8]) -> Option<romacs_regex::CompiledPattern> {
+    let syntactic = pattern.windows(2).any(|w| w[0] == b'\\' && b"wWsS_bB<>cC".contains(&w[1]));
+    if !pattern.is_ascii() || syntactic {
+        return None;
+    }
+    romacs_regex::regex_compile(std::str::from_utf8(pattern).ok()?, false, false).ok()
+}
+
+/// Whether NAME, a listed file name's bytes, matches PATTERN as the
+/// listing's reader matched it; a name that is not ASCII (which the reader
+/// matched as multibyte text) counts as matching, so it stays keyed.
+fn listing_matches(pattern: &romacs_regex::CompiledPattern, name: &[u8]) -> bool {
+    !name.is_ascii()
+        || romacs_regex::re_search(pattern, name, 0, name.len() as isize, &romacs_regex::DefaultSyntaxLookup, 0).is_some()
 }
 
 /// The record a keyed RECORD's query makes now, its site aside: the host's

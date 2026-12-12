@@ -45,6 +45,8 @@ known! {
     Sqlite = "sqlite",
     Process = "process",
     Finalizer = "finalizer",
+    UserPtr = "user-ptr",
+    ModuleFunction = "module-function",
     SymbolWithPos = "symbol-with-pos",
     Backing = "frozen-backing",
     TreesitParser = "treesit-parser",

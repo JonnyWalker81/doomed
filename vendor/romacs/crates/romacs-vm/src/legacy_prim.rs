@@ -157,6 +157,7 @@ impl Vm {
                         | data::Object::Terminal(_)
                         | data::Object::WindowConfiguration(_)
                         | data::Object::Sqlite(_)
+                        | data::Object::Module(_)
                         | data::Object::Treesit(_)
                         | data::Object::Finalizer(_) | data::Object::SymbolWithPos(..)
                         | data::Object::Backing(_)

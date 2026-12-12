@@ -88,6 +88,13 @@ pub(super) enum Object {
     #[snapshot(at_rest)]
     // GC_CLASS(Free)
     Sqlite(Box<crate::sqlite::Handle>),
+    /// What a dynamic module made: a user pointer, or the native half of a
+    /// module function (its closure, traced). At rest in an image:
+    /// `foreign_resource` refuses every one, its pointers being this
+    /// process's (`module.rs`).
+    #[snapshot(at_rest)]
+    // GC_CLASS(Barrier)
+    Module(Box<crate::module::Native>),
     /// At rest in an image: `foreign_resource` refuses every live treesit
     /// object.
     #[snapshot(at_rest)]
@@ -172,6 +179,7 @@ impl Object {
     pub(super) fn foreign_resource(&self) -> Option<&'static str> {
         match self {
             Object::Sqlite(handle) => handle.is_live().then_some("a live sqlite object"),
+            Object::Module(_) => Some("a dynamic module's object"),
             Object::Treesit(t) => t.foreign_resource(),
             // Its pipes, pty and child are the subprocess table's, which a
             // VM at rest holds none of; a live process is one of them.
@@ -1587,6 +1595,7 @@ impl Vm {
                             | Object::Terminal(_)
                             | Object::WindowConfiguration(_)
                             | Object::Sqlite(_)
+                            | Object::Module(_)
                             | Object::Treesit(_)
                             | Object::Finalizer(_) | Object::SymbolWithPos(..)
                             | Object::Backing(_)
@@ -1645,6 +1654,7 @@ impl Vm {
                         | Object::Terminal(_)
                         | Object::WindowConfiguration(_)
                             | Object::Sqlite(_)
+                            | Object::Module(_)
                             | Object::Treesit(_)
                             | Object::Finalizer(_) | Object::SymbolWithPos(..)
                             | Object::Backing(_)
@@ -1685,6 +1695,7 @@ impl Vm {
                             | Object::Terminal(_)
                             | Object::WindowConfiguration(_)
                             | Object::Sqlite(_)
+                            | Object::Module(_)
                             | Object::Treesit(_)
                             | Object::Finalizer(_) | Object::SymbolWithPos(..)
                             | Object::Backing(_)

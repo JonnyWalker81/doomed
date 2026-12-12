@@ -1,6 +1,5 @@
-diff --color -ruN a/crates/romacs-vm/src/lib.rs b/crates/romacs-vm/src/lib.rs
---- a/crates/romacs-vm/src/lib.rs	2026-12-11 21:35:14
-+++ b/crates/romacs-vm/src/lib.rs	2026-12-11 21:35:14
+--- a/crates/romacs-vm/src/lib.rs	2026-12-11 23:34:38
++++ b/crates/romacs-vm/src/lib.rs	2026-12-11 20:47:29
 @@ -19,6 +19,7 @@
  #[cfg(test)] mod rest_tests;
  #[cfg(test)] #[path = "window_tests.rs"] mod window_tests;
@@ -9,9 +8,8 @@ diff --color -ruN a/crates/romacs-vm/src/lib.rs b/crates/romacs-vm/src/lib.rs
  mod ir;
  mod compile;
  mod symbols;
-diff --color -ruN a/crates/romacs-vm/src/load_profile.rs b/crates/romacs-vm/src/load_profile.rs
 --- a/crates/romacs-vm/src/load_profile.rs	1969-12-31 16:00:00
-+++ b/crates/romacs-vm/src/load_profile.rs	2026-12-11 21:35:14
++++ b/crates/romacs-vm/src/load_profile.rs	2026-12-11 20:47:17
 @@ -0,0 +1,69 @@
 +//! Where a load's time goes, with `NEOMACS_LOAD_PROFILE=FILE`: each
 +//! loaded file's start and inclusive time, and the time spent reading
@@ -82,9 +80,8 @@ diff --color -ruN a/crates/romacs-vm/src/load_profile.rs b/crates/romacs-vm/src/
 +        let _ = p.out.flush();
 +    });
 +}
-diff --color -ruN a/crates/romacs-vm/src/loader.rs b/crates/romacs-vm/src/loader.rs
---- a/crates/romacs-vm/src/loader.rs	2026-12-11 21:35:14
-+++ b/crates/romacs-vm/src/loader.rs	2026-12-11 21:35:14
+--- a/crates/romacs-vm/src/loader.rs	2026-12-11 23:34:38
++++ b/crates/romacs-vm/src/loader.rs	2026-12-11 20:47:29
 @@ -872,7 +872,15 @@
  /// compile that triggered it.
  fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compiled: bool, explicit: bool, out: Out<'_>) -> Result<()> {
@@ -158,10 +155,9 @@ diff --color -ruN a/crates/romacs-vm/src/loader.rs b/crates/romacs-vm/src/loader
  }
  /// `load-with-code-conversion`'s `read-symbol-shorthands` for SOURCE (mule.el),
  /// stored at OUT: what `hack-read-symbol-shorthands-function` finds with the
-diff --color -ruN a/crates/romacs-vm/src/prim/leaf/treesit.rs b/crates/romacs-vm/src/prim/leaf/treesit.rs
---- a/crates/romacs-vm/src/prim/leaf/treesit.rs	2026-12-11 21:35:14
-+++ b/crates/romacs-vm/src/prim/leaf/treesit.rs	2026-12-11 21:35:14
-@@ -18,7 +18,36 @@
+--- a/crates/romacs-vm/src/prim/leaf/treesit.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/prim/leaf/treesit.rs	2026-12-11 21:15:32
+@@ -18,6 +18,35 @@
  /// The languages loaded this session, by symbol name (GNU caches them for
  /// the session, never closing a grammar).
  static LANGUAGES: std::sync::Mutex<Vec<(String, native::Language, Option<String>)>> = std::sync::Mutex::new(Vec::new());
@@ -173,7 +169,7 @@ diff --color -ruN a/crates/romacs-vm/src/prim/leaf/treesit.rs b/crates/romacs-vm
 +/// millisecond on macOS; modes ask hundreds of times when a file is visited.
 +type Miss = ((String, Vec<Vec<u8>>, Vec<Vec<u8>>, Vec<u8>), Vec<Option<std::time::SystemTime>>, Vec<String>);
 +static MISSES: std::sync::Mutex<Vec<Miss>> = std::sync::Mutex::new(Vec::new());
- 
++
 +/// The directories a search of STEMS, then of BASE on the system's search
 +/// path, looks in, as their modification times: each stem's directory,
 +/// the working directory, and the dynamic loader's paths.
@@ -194,10 +190,9 @@ diff --color -ruN a/crates/romacs-vm/src/prim/leaf/treesit.rs b/crates/romacs-vm
 +    dirs.extend(["/usr/local/lib", "/usr/lib", "/lib", "/usr/lib64"].map(std::path::PathBuf::from));
 +    dirs.iter().map(|dir| std::fs::metadata(dir).and_then(|m| m.modified()).ok()).collect()
 +}
-+
+ 
  fn fixnum(n: i64) -> Value {
      Value::integer(n).expect("fixnum")
- }
 @@ -305,6 +334,16 @@
          stems.push(self.ts_user_stem(&base)?);
          let suffixes = self.ts_value("dynamic-library-suffixes")?;
@@ -227,9 +222,8 @@ diff --color -ruN a/crates/romacs-vm/src/prim/leaf/treesit.rs b/crates/romacs-vm
              let mut data = vec![self.intern("not-found")];
              for message in errors {
                  data.push(self.make_string(message.into_bytes(), false));
-diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/world/store.rs
---- a/crates/romacs-vm/src/world/store.rs	2026-12-11 21:35:14
-+++ b/crates/romacs-vm/src/world/store.rs	2026-12-11 21:35:14
+--- a/crates/romacs-vm/src/world/store.rs	2026-12-11 23:34:38
++++ b/crates/romacs-vm/src/world/store.rs	2026-12-11 23:33:29
 @@ -52,6 +52,9 @@
  /// Set in a builder: the descriptor of the world's lock, which its
  /// launcher took and handed on as the builder's standard input.
@@ -240,7 +234,36 @@ diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/w
  /// How long a launch waits for a builder before it boots from source and
  /// counts the build as failed.
  const BUILD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
-@@ -1091,14 +1094,19 @@
+@@ -720,6 +723,28 @@
+         }
+         captured(&manifest)?;
+         Ok(manifest)
++    }
++
++    /// Every record of the published manifest that no longer holds, each
++    /// as `{"stale": recorded, "now": answer}`: what `valid_manifest` stops
++    /// at the first of, all of them, to say why a world is stale.
++    pub fn stale_records(&self) -> Vec<Json> {
++        let Ok(manifest) = self.published() else { return Vec::new() };
++        let mut asked = std::collections::HashSet::new();
++        let mut stale = Vec::new();
++        for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
++            let mut expected = record.clone();
++            if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
++            if !asked.insert(expected.to_string())
++                || host::unrecorded(|| Self::held_probe(record) || self.held_read(record, false)) {
++                continue;
++            }
++            match host::replay(record) {
++                Some(now) if host::same_fact(&expected, &now) => {}
++                now => stale.push(json!({"stale": expected, "now": now})),
++            }
++        }
++        stale
+     }
+ 
+     /// The environment record EXPECTED, its site aside, as a process whose
+@@ -1091,14 +1116,19 @@
          let pinned = self.pinned_dir()?;
          // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
          let log = host::open_store_file(self.file(".log"), host::StoreOpen::Write { create: true, truncate: true })?;
@@ -262,10 +285,11 @@ diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/w
              // HOST(acquisition): duplicates the log descriptor for the child's output
              // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
              .stdin(lock).stdout(log.try_clone()?).stderr(log).process_group(0);
-@@ -1198,6 +1206,45 @@
+@@ -1197,9 +1227,48 @@
+         self.remove_abandoned()?;
          let seed = self.key[..4].try_into().expect("4 bytes");
          host::enter_build(host::Pinned { clock: host::clock(), pid: 4242, seed });
-         Ok(())
++        Ok(())
 +    }
 +
 +    /// A session world's builder, once it holds the lock: as
@@ -278,9 +302,9 @@ diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/w
 +        self.begin_build()?;
 +        let _ = host::leave_build();
 +        host::enter_record();
-+        Ok(())
-+    }
-+
+         Ok(())
+     }
+ 
 +    /// A session world builder's end: publish VM with the records its
 +    /// recipe read (`begin_recorded_build`). A VM not at rest is recorded
 +    /// as not captured, so launches use no image until a record changes.
@@ -305,12 +329,42 @@ diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/w
 +                Err(error)
 +            }
 +        }
++    }
++
+     /// The manifest of a build that read TRACE, with LIVE_ENTRIES and EVENTS.
+     fn manifest(&self, trace: &Json, uncaptured: Json, events: Json) -> Json {
+         let records: Vec<&Json> = trace["records"].as_array().map(|r| r.iter().filter(|r| host::keyed(r)).collect()).unwrap_or_default();
+@@ -1493,6 +1562,17 @@
+         self.prune_in(host::getenv("HOME").map(PathBuf::from).as_deref(), true, MOST_WORLDS)
      }
  
-     /// The manifest of a build that read TRACE, with LIVE_ENTRIES and EVENTS.
-diff --color -ruN a/lisp/startup.el b/lisp/startup.el
---- a/lisp/startup.el	2026-12-11 21:35:14
-+++ b/lisp/startup.el	2026-12-11 21:35:14
++    /// `prune_family` keeping at most MOST worlds, this one among them, and
++    /// those in use: a family whose worlds are large (neomacs's init world,
++    /// a heap after a whole init file, ~830 MiB) keeps fewer.
++    ///
++    /// # Errors
++    ///
++    /// When the store cannot be read or a world's files removed.
++    pub fn prune_family_keeping(&self, most: usize) -> std::io::Result<Vec<String>> {
++        self.prune_in(host::getenv("HOME").map(PathBuf::from).as_deref(), true, most)
++    }
++
+     /// `prune_family` keeping no world beside this one and those in use: a
+     /// test executable's (`for_test`), whose others are of the executables
+     /// it was before it was rebuilt, which no process can restore.
+@@ -1644,7 +1724,9 @@
+ /// The lines of RECIPE that say which consumer, launch and executable a
+ /// world is for: its family.
+ fn family<'a>(recipe: impl Iterator<Item = &'a str>) -> String {
+-    recipe.filter(|line| ["consumer ", "launch ", "exe "].iter().any(|p| line.starts_with(p))).collect::<Vec<_>>().join("\n")
++    // A session world's home (`UNPINNED`) is its own family: one user's or
++    // one config's worlds never evict another's.
++    recipe.filter(|line| ["consumer ", "launch ", "exe ", UNPINNED].iter().any(|p| line.starts_with(p))).collect::<Vec<_>>().join("\n")
+ }
+ 
+ /// STORE's store-wide lock (`World::store_lock`), taken as KIND.
+--- a/lisp/startup.el	2026-12-10 18:14:33
++++ b/lisp/startup.el	2026-12-11 21:05:12
 @@ -767,7 +767,16 @@
      (let ((old-face-font-rescale-alist face-font-rescale-alist))
        (unwind-protect
@@ -349,12 +403,13 @@ diff --color -ruN a/lisp/startup.el b/lisp/startup.el
  
  ;; Precompute the keyboard equivalents in the menu bar items.
  ;; Command-line options supported by tty's:
-@@ -1696,6 +1707,14 @@
+@@ -1695,7 +1706,15 @@
+     (unless (and (eq scalable-fonts-allowed old-scalable-fonts-allowed)
  		 (eq face-ignored-fonts old-face-ignored-fonts))
        (clear-face-cache)))
- 
-+  (startup--command-line-after-init)))
 +
++  (startup--command-line-after-init)))
+ 
 +(defun startup--command-line-after-init ()
 +  "The rest of `command-line' once the init file is loaded.
 +From `after-init-hook' on: the terminal's initialization, the remaining
@@ -373,3 +428,119 @@ diff --color -ruN a/lisp/startup.el b/lisp/startup.el
  
  (defun x-apply-session-resources ()
    "Apply X resources which specify initial values for Emacs variables.
+--- a/crates/romacs-vm/src/host/fs.rs	2026-12-11 23:34:38
++++ b/crates/romacs-vm/src/host/fs.rs	2026-12-11 22:30:15
+@@ -328,7 +328,7 @@
+     }
+     let path = path.as_ref();
+     match result {
+-        Ok(entries) if keyed_path(path, "listing") => Ok(ReadDir(entries, Some(Listing { path: path_json(path), names: Vec::new(), end: None }))),
++        Ok(entries) if keyed_path(path, "listing") => Ok(ReadDir(entries, Some(Listing { path: path_json(path), names: Vec::new(), end: None, matching: None }))),
+         Ok(entries) => Ok(ReadDir(entries, None)),
+         Err(e) => {
+             if keyed_path(path, "listing") {
+@@ -347,6 +347,25 @@
+     path: Json,
+     names: Vec<Json>,
+     end: Option<Json>,
++    /// The regexp its reader kept only the matching names of, and whether
++    /// it sorted them (`ReadDir::matching`).
++    matching: Option<(Json, bool)>,
++}
++
++impl ReadDir {
++    /// This listing's reader keeps only the names PATTERN, an Emacs regexp
++    /// in internal bytes, matches case-sensitively, sorted when SORTED
++    /// (`directory-files' with MATCH): its record says so, and a launch asks
++    /// whether those names are the same, not the whole listing
++    /// (`record::same_fact`). A pattern the launcher cannot match as the
++    /// reader did (not ASCII, or asking a syntax table) leaves the whole
++    /// listing keyed.
++    pub fn matching(mut self, pattern: &[u8], sorted: bool) -> Self {
++        if let Some(listing) = self.1.as_mut() && super::record::listing_pattern(pattern).is_some() {
++            listing.matching = Some((encoded(pattern), sorted));
++        }
++        self
++    }
+ }
+ 
+ impl Iterator for ReadDir {
+@@ -370,7 +389,12 @@
+     fn drop(&mut self) {
+         if let Some(listing) = self.1.take() {
+             let terminal = listing.end.unwrap_or_else(|| json!("stopped"));
+-            record("dir-list", json!({"path": listing.path, "open": "ok", "names": listing.names, "terminal": terminal}));
++            let mut fact = json!({"path": listing.path, "open": "ok", "names": listing.names, "terminal": terminal});
++            if let Some((pattern, sorted)) = listing.matching {
++                fact["match"] = pattern;
++                fact["sorted"] = json!(sorted);
++            }
++            record("dir-list", fact);
+         }
+     }
+ }
+--- a/crates/romacs-vm/src/host/record.rs	2026-12-11 23:34:38
++++ b/crates/romacs-vm/src/host/record.rs	2026-12-11 22:42:25
+@@ -563,8 +563,22 @@
+ /// copy that drops mtimes changes it.
+ // HOST(pure): the world build's recorder: thread-local state, no host access
+ pub fn same_fact(recorded: &Json, now: &Json) -> bool {
++    let pattern = (recorded["kind"] == "dir-list").then(|| decoded(&recorded["match"]).and_then(|p| listing_pattern(&p))).flatten();
++    let sorted = recorded["sorted"] == true;
+     let placeless = |record: &Json| {
+         let mut record = record.clone();
++        // A listing whose reader kept only the names a regexp matches
++        // (`ReadDir::matching`): those names, as the reader saw them.
++        if let Some(pattern) = &pattern && let Some(fields) = record.as_object_mut() {
++            fields.remove("match");
++            fields.remove("sorted");
++            if let Some(Json::Array(names)) = fields.get_mut("names") {
++                names.retain(|name| decoded(name).is_none_or(|name| listing_matches(pattern, &name)));
++                if sorted {
++                    names.sort_by_key(|name| decoded(name).unwrap_or_default());
++                }
++            }
++        }
+         if record["kind"] == "probe" && matches!(record["probe"].as_str(), Some("stat" | "lstat" | "fstat"))
+             && let Some(result) = record["result"].as_object_mut() {
+             result.remove("dev");
+@@ -576,6 +590,27 @@
+     recorded == now || placeless(recorded) == placeless(now)
+ }
+ 
++/// PATTERN, the regexp a listing's reader matched names with, compiled
++/// as the reader matched them (case-sensitively, `directory-files'), when
++/// the launcher can: an ASCII pattern that asks no syntax table (`\\w',
++/// `\\s-', word and symbol boundaries, categories), whose answer is the
++/// same in any buffer.
++pub(crate) fn listing_pattern(pattern: &[u8]) -> Option<romacs_regex::CompiledPattern> {
++    let syntactic = pattern.windows(2).any(|w| w[0] == b'\\' && b"wWsS_bB<>cC".contains(&w[1]));
++    if !pattern.is_ascii() || syntactic {
++        return None;
++    }
++    romacs_regex::regex_compile(std::str::from_utf8(pattern).ok()?, false, false).ok()
++}
++
++/// Whether NAME, a listed file name's bytes, matches PATTERN as the
++/// listing's reader matched it; a name that is not ASCII (which the reader
++/// matched as multibyte text) counts as matching, so it stays keyed.
++fn listing_matches(pattern: &romacs_regex::CompiledPattern, name: &[u8]) -> bool {
++    !name.is_ascii()
++        || romacs_regex::re_search(pattern, name, 0, name.len() as isize, &romacs_regex::DefaultSyntaxLookup, 0).is_some()
++}
++
+ /// The record a keyed RECORD's query makes now, its site aside: the host's
+ /// present answer to the same question, asked the same way (§6.4). None for
+ /// a record that asks the host nothing.
+--- a/crates/romacs-vm/src/prims/filename.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/prims/filename.rs	2026-12-11 22:30:15
+@@ -91,6 +91,9 @@
+     utf8_file_names(cx, if attrs == Value::NIL { "directory-files" } else { "directory-files-and-attributes" })?;
+     // Open even when COUNT is zero: GNU validates the directory first.
+     let entries = crate::host::read_dir(&directory_file).map_err(|e| directory_error(cx, "Opening directory", file, e))?;
++    // Only the names PATTERN matches reach Lisp, all of them when COUNT
++    // does not stop the listing: a world build keys those names.
++    let entries = if pattern != Value::NIL && count == usize::MAX { entries.matching(&cx.string_bytes(pattern)?.to_vec(), nosort == Value::NIL) } else { entries };
+     // Rust omits dot entries. Their enumeration order is not specified by GNU;
+     // count is applied before sorting, and NOSORT returns reverse enumeration.
+     let names = [std::ffi::OsString::from("."), std::ffi::OsString::from("..")]

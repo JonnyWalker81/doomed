@@ -21,6 +21,7 @@ fn classify(cx: &mut Leaf<'_>, object: Value, precise: bool) -> Out {
         Kind::Symbol if precise && object == Value::NIL => Known::Null,
         Kind::Symbol if precise && object == Value::TRUE => Known::Boolean,
         Kind::Record => return Ok(cx.record_type(object)),
+        Kind::Closure if cx.is_module_function(object) => Known::ModuleFunction,
         // data.c Ftype_of tests SYMBOLP first, which the flag widens.
         Kind::SymbolWithPos if !precise && cx.symbols_with_pos_enabled() => Known::Symbol,
         Kind::Subr if precise => if crate::prim::name(object).and_then(super::special_forms::special_form_min).is_some() { Known::SpecialForm } else { Known::PrimitiveFunction },

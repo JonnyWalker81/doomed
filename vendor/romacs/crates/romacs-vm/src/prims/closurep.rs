@@ -4,7 +4,7 @@ use crate::prim::leaf::Kind;
 
 defsubr! { name = "closurep", gnu = "data.c:521", effect = Reads,
 fn closurep(cx, object: Value) {
-    Ok(if cx.kind(object) == Kind::Closure { Value::TRUE } else { Value::NIL })
+    Ok(if cx.kind(object) == Kind::Closure && !cx.is_module_function(object) { Value::TRUE } else { Value::NIL })
 }}
 
 #[cfg(test)]

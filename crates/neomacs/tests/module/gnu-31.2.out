@@ -1,0 +1,95 @@
+suffix: ".dylib"
+load-suffixes: (".so" ".dylib")
+get-load-suffixes-modules: (".dylib")
+open-failed: module-open-failed
+not-gpl: (module-not-gpl-compatible "mt-nogpl.dylib")
+no-init: (missing-module-init-function "mt-noinit.dylib")
+init-failed: (module-init-failed "mt-initfail.dylib" 7)
+init-signal: (mt-init-error "from init")
+module-load-type: wrong-type-argument
+require: mt-module
+featurep: t
+load-again: t
+sizes: (t t 31)
+module-function-p: (t nil nil nil)
+type-of: module-function
+cl-type-of: module-function
+functionp: t
+closurep: nil
+interpreted-function-p: nil
+func-arity: ((0 . 0) (1 . many) (1 . 2))
+documentation: ("Sizes." "Call F.
+
+(fn F &rest ARGS)" nil)
+commandp-before: nil
+funcall-return: (return 6)
+funcall-signal: (signal mt-error (1 2))
+funcall-error: (signal error ("Boom 3"))
+funcall-throw: (throw mt-tag thrown)
+funcall-throw-inside-catch: (throw mt-tag thrown)
+funcall-void: (signal void-function (mt-no-such-function))
+through-throw: out
+through-signal: (caught (mt-error a))
+through-unwind: (1 (unwound))
+nested-module-call: (return (return (1 2)))
+signal: (mt-error x y)
+throw: v
+throw-no-catch: (no-catch mt-nowhere v)
+pending: (mt-error)
+pending-probe: (t t t t)
+intern: (mt-symbol t nil (nil (104 195 169 108 108 111)))
+type-of-values: (integer integer float string symbol symbol cons vector hash-table bool-vector user-ptr)
+truth: ((nil t) (t t) (t nil) (t nil) (t t))
+integer: (0 -42 2305843009213693951 4611686018427387904 9223372036854775807)
+integer-overflow: (overflow-error 18446744073709551616)
+integer-type: (wrong-type-argument integerp 1.5)
+float: (2.5 -0.0)
+float-type: (wrong-type-argument floatp 1)
+string: (4 t "abc" nil 4 (memory-buffer-too-small (3 4)))
+string-multibyte: ((11 t "héllo €" nil 11 (memory-buffer-too-small (10 11))) t)
+string-empty: (1 t "" nil 1 (memory-buffer-too-small (0 1)))
+string-raw: (error (wrong-type-argument unicode-string-p "a\377b"))
+string-unibyte: ((3 t "ab" nil 3 (memory-buffer-too-small (2 3))) t)
+string-type: (wrong-type-argument stringp sym)
+string-short-through: (5 t "abcd" nil 5 (memory-buffer-too-small (4 5)))
+bytes: (("a\303\251\377\342\202\254z" "plain" "" "été") (nil t t t) (8 5 0 3) (8 5 0 5))
+bad-utf8: (wrong-type-argument utf-8-string-p t 9 (97 233 4194303 8364 122))
+user-ptrp: (t nil user-ptr)
+ptr: (7 t)
+ptr-set: (9 t)
+ptr-again: (9 t)
+ptr-finalizer-swap: (t (9 t))
+ptr-type: (wrong-type-argument user-ptrp not-a-pointer)
+ptr-gc: t
+vec: ((3 2 x) [1 x 3])
+vec-range: (args-out-of-range [1 2] 2)
+vec-negative: (args-out-of-range [1 2] -1)
+vec-type: (wrong-type-argument vectorp (1 2))
+quit: (nil 0)
+time: ((0 0 (0 . 1000000000)) (1 500000000 (1500000000 . 1000000000)) (-2 500000000 (-1500000000 . 1000000000)) (65538 3000 (65538000003000 . 1000000000)) (3 500000000 (3500000000 . 1000000000)) (-1 666666666 (-333333334 . 1000000000)))
+time-type: error
+big: ((0 0 0 nil t nil) (1 1 5 5 1 (memory-buffer-too-small (0 1))) (-1 1 -5 5 1 (memory-buffer-too-small (0 1))) (1 2 18446744073709551616 0 2 (memory-buffer-too-small (0 2))) (-1 3 -1361129467683753853853498429727072858169 12345 3 (memory-buffer-too-small (0 3))))
+big-type: (wrong-type-argument integerp 1.5)
+adder: (11 13 15)
+adder-arity: ((1 . 2) t)
+adder-too-few: (wrong-number-of-arguments t 0)
+adder-too-many: (wrong-number-of-arguments t 3)
+adder-doc: "Add to ten.
+
+(fn A &optional B)"
+adder-finalizer: t
+adder-mapcar: (11 12 13)
+adder-defalias: (15 (1 . 2))
+adder-interactive: ((interactive "nNumber: ") t)
+adder-interactive-nil: ((interactive) t)
+variadic: 10
+invalid-arity: ((invalid-arity 2 1) (invalid-arity -1 1) (invalid-arity 1 -1))
+interactive-type: (wrong-type-argument module-function-p car)
+function-finalizer-gc: t
+globals: (t t)
+many-globals: (19900 780)
+global-kept: (kept "kkk")
+global-replaced: "second"
+channel: (wrong-type-argument processp nil)
+many-locals: 30000
+deep: 200

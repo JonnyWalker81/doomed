@@ -38,12 +38,10 @@ fn native_comp_function_p(_cx, _object: Value) {
     Ok(Value::NIL)
 }}
 
-// Romacs loads no native modules (ledger/defun-gaps/module-load), so nothing
-// is a module function; help.el and packages asking about a function's kind
-// get GNU's answer for every other object.
+// A module function is a closure over its native half (`crate::module`).
 defsubr! { name = "module-function-p", gnu = "data.c:551", effect = Pure,
-fn module_function_p(_cx, _object: Value) {
-    Ok(Value::NIL)
+fn module_function_p(cx, object: Value) {
+    Ok(if cx.is_module_function(object) { Value::TRUE } else { Value::NIL })
 }}
 
 // GNU requires a closure whose CLOSURE_CODE is a string (data.c:536).

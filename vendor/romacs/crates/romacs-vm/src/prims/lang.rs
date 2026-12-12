@@ -22,5 +22,5 @@ fn atom(cx, object: Value) {
 // report whether a body is still unexpanded. loadup.el:181 branches on it.
 defsubr! { name = "interpreted-function-p", gnu = "data.c:541", effect = Pure,
 fn interpreted_function_p(cx, object: Value) {
-    Ok(if cx.kind(object) == crate::prim::leaf::Kind::Closure { Value::TRUE } else { Value::NIL })
+    Ok(if cx.kind(object) == crate::prim::leaf::Kind::Closure && !cx.is_module_function(object) { Value::TRUE } else { Value::NIL })
 }}

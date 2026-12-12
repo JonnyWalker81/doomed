@@ -161,6 +161,8 @@ fn form_of(cx: &mut Leaf<'_>, cmd: Value) -> Next {
         // GNU's CLOSURE_INTERACTIVE slot is VM2's registration table; without it an OClosure asks
         // the generic `oclosure-interactive-form' (data.c:1186), other closures give nil.
         Kind::Closure => match cx.interactive_spec(fun) {
+            // emacs-module.c module_make_interactive: (interactive nil) is (interactive).
+            Some((Value::NIL, _)) if cx.is_module_function(fun) => Ok(Step::Done(list(cx, &[interactive]))),
             Some((spec, _)) => Ok(Step::Done(list(cx, &[interactive, spec]))),
             None if oclosure_p(cx, fun) =>
                 Ok(Step::Call { f: cx.intern("oclosure-interactive-form"), args: vec![fun], then: super::returned, saved: vec![] }),

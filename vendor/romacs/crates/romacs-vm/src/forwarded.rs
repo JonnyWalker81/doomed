@@ -633,10 +633,15 @@ pub(crate) static C_VARIABLES: &[CVariable] = &[
     // (MODULES_SUFFIX ".so"), so ".so" leads load-suffixes. load-file-rep-
     // suffixes is the C value (""); the dumped GNU image adds ".gz" from
     // jka-cmpr-hook.el, which VM2 has not loaded.
+    // With modules: MODULES_SECONDARY_SUFFIX (".so", Darwin only), then
+    // MODULES_SUFFIX, consed on in that order (lread.c:5590).
+    #[cfg(target_os = "macos")]
+    CVariable { name: "load-suffixes", gnu: "lread.c:5580", kind: Kind::Lisp(Init::List(&[Init::Str(".so"), Init::Str(".dylib"), Init::Str(".elc"), Init::Str(".el")])) },
+    #[cfg(not(target_os = "macos"))]
     CVariable { name: "load-suffixes", gnu: "lread.c:5580", kind: Kind::Lisp(Init::List(&[Init::Str(".so"), Init::Str(".elc"), Init::Str(".el")])) },
     CVariable { name: "load-file-rep-suffixes", gnu: "lread.c:5616", kind: Kind::Lisp(Init::List(&[Init::Str("")])) },
-    // Romacs loads no native modules, so nil, as GNU built without them.
-    CVariable { name: "module-file-suffix", gnu: "lread.c:5595", kind: Kind::Lisp(Init::Nil) },
+    // Dynamic modules (module.rs): MODULES_SUFFIX.
+    CVariable { name: "module-file-suffix", gnu: "lread.c:5595", kind: Kind::Lisp(Init::Str(crate::module::SUFFIX)) },
     // Census (warm): pcase.el form 12 (line 173) reads after-load-alist and
     // form 52 (line 1190) binds current-load-list. Both are nil in C. GNU's
     // C maintains them while it runs (load specbinds current-load-list,

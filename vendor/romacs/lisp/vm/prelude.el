@@ -243,6 +243,8 @@ function with `&rest' args, or `unevalled' for a special form."
       (when (and (consp function) (eq (car function) 'macro))
         (setq function (cdr function)))
       (cond ((subrp function) (setq result (subr-arity function)))
+            ((module-function-p function)
+             (setq result (internal--module-arity function)))
             ((closurep function) (setq result (romacs--closure-arity function)))
             ((null function) (signal 'void-function (list original)))
             ((not (and (consp function) (symbolp (car function))))

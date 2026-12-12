@@ -91,6 +91,9 @@ fn list_directory(cx: &mut Leaf<'_>, directory: Value, file: Value, saved: &[Val
     utf8_file_names(cx, if attrs == Value::NIL { "directory-files" } else { "directory-files-and-attributes" })?;
     // Open even when COUNT is zero: GNU validates the directory first.
     let entries = crate::host::read_dir(&directory_file).map_err(|e| directory_error(cx, "Opening directory", file, e))?;
+    // Only the names PATTERN matches reach Lisp, all of them when COUNT
+    // does not stop the listing: a world build keys those names.
+    let entries = if pattern != Value::NIL && count == usize::MAX { entries.matching(&cx.string_bytes(pattern)?.to_vec(), nosort == Value::NIL) } else { entries };
     // Rust omits dot entries. Their enumeration order is not specified by GNU;
     // count is applied before sorting, and NOSORT returns reverse enumeration.
     let names = [std::ffi::OsString::from("."), std::ffi::OsString::from("..")]

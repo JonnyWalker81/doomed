@@ -725,6 +725,28 @@ impl World {
         Ok(manifest)
     }
 
+    /// Every record of the published manifest that no longer holds, each
+    /// as `{"stale": recorded, "now": answer}`: what `valid_manifest` stops
+    /// at the first of, all of them, to say why a world is stale.
+    pub fn stale_records(&self) -> Vec<Json> {
+        let Ok(manifest) = self.published() else { return Vec::new() };
+        let mut asked = std::collections::HashSet::new();
+        let mut stale = Vec::new();
+        for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let mut expected = record.clone();
+            if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
+            if !asked.insert(expected.to_string())
+                || host::unrecorded(|| Self::held_probe(record) || self.held_read(record, false)) {
+                continue;
+            }
+            match host::replay(record) {
+                Some(now) if host::same_fact(&expected, &now) => {}
+                now => stale.push(json!({"stale": expected, "now": now})),
+            }
+        }
+        stale
+    }
+
     /// The environment record EXPECTED, its site aside, as a process whose
     /// whole environment is ENVIRONMENT makes it: every form of lookup
     /// records the process's value of the name (`host::lisp_env`).
@@ -1540,6 +1562,17 @@ impl World {
         self.prune_in(host::getenv("HOME").map(PathBuf::from).as_deref(), true, MOST_WORLDS)
     }
 
+    /// `prune_family` keeping at most MOST worlds, this one among them, and
+    /// those in use: a family whose worlds are large (neomacs's init world,
+    /// a heap after a whole init file, ~830 MiB) keeps fewer.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or a world's files removed.
+    pub fn prune_family_keeping(&self, most: usize) -> std::io::Result<Vec<String>> {
+        self.prune_in(host::getenv("HOME").map(PathBuf::from).as_deref(), true, most)
+    }
+
     /// `prune_family` keeping no world beside this one and those in use: a
     /// test executable's (`for_test`), whose others are of the executables
     /// it was before it was rebuilt, which no process can restore.
@@ -1691,7 +1724,9 @@ fn recipe_differences(was: &[&str], now: &[&str]) -> Vec<Json> {
 /// The lines of RECIPE that say which consumer, launch and executable a
 /// world is for: its family.
 fn family<'a>(recipe: impl Iterator<Item = &'a str>) -> String {
-    recipe.filter(|line| ["consumer ", "launch ", "exe "].iter().any(|p| line.starts_with(p))).collect::<Vec<_>>().join("\n")
+    // A session world's home (`UNPINNED`) is its own family: one user's or
+    // one config's worlds never evict another's.
+    recipe.filter(|line| ["consumer ", "launch ", "exe ", UNPINNED].iter().any(|p| line.starts_with(p))).collect::<Vec<_>>().join("\n")
 }
 
 /// STORE's store-wide lock (`World::store_lock`), taken as KIND.

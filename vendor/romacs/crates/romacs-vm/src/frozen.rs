@@ -426,7 +426,7 @@ impl<'a> Walk<'a> {
             Object::HashTable(t) => t.weakness == hash::Weakness::None && !t.local_bindings
                 && !matches!(t.test, hash::Test::User(..)),
             Object::SyntaxTable(_) | Object::Window(_) | Object::Frame(_) | Object::Terminal(_) | Object::WindowConfiguration(_)
-            | Object::Sqlite(_) | Object::Treesit(_) | Object::Process(_) | Object::Finalizer(_) | Object::SymbolWithPos(..) | Object::Backing(_) | Object::FileChunks(_) | Object::SubCharTable(_)
+            | Object::Sqlite(_) | Object::Module(_) | Object::Treesit(_) | Object::Process(_) | Object::Finalizer(_) | Object::SymbolWithPos(..) | Object::Backing(_) | Object::FileChunks(_) | Object::SubCharTable(_)
             | Object::Buffer(_) | Object::Marker(_) | Object::Overlay(_) | Object::ByteBuffer(_) | Object::Obarray(_)
             | Object::Free => false,
         }

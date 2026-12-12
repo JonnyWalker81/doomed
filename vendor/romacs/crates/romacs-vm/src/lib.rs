@@ -121,6 +121,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 mod sqlite;
 mod foreign;
+mod module;
 mod document_host;
 pub use document_host::{DocumentHost, DocumentHostError, set_document_host};
 mod treesit;

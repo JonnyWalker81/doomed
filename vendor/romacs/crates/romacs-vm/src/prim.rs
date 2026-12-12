@@ -1788,6 +1788,14 @@ mod leaf {
         /// The VM, for a T2 chain outside `prim` whose steps work on it
         /// directly (`command_loop`).
         pub(crate) fn vm_mut(&mut self) -> &mut Vm { self.vm }
+        /// Whether V is a module function's closure (`crate::module`).
+        pub(crate) fn is_module_function(&self, v: Value) -> bool { crate::module::is_function(self.vm, v) }
+        /// A module function's docstring, nil for none.
+        pub(crate) fn module_function_documentation(&self, v: Value) -> Value {
+            v.index_if(4).and_then(|i| self.vm.closures.get(i)).map_or(Value::NIL, |c| c.document)
+        }
+        /// A module function's (MIN, MAX), MAX negative for `many'.
+        pub(crate) fn module_function_arity(&self, v: Value) -> Option<(isize, isize)> { crate::module::function_facts(self.vm, v) }
         pub fn intern(&mut self, name: &str) -> Value {
             #[cfg(test)]
             super::NAME_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
@@ -1927,6 +1935,10 @@ mod leaf {
                 Some(data::Object::Sqlite(_)) => Kind::Sqlite,
                 Some(data::Object::Process(_)) => Kind::Process,
                 Some(data::Object::Finalizer(_)) => Kind::Finalizer,
+                Some(data::Object::Module(native)) => match &**native {
+                    crate::module::Native::UserPtr { .. } => Kind::UserPtr,
+                    crate::module::Native::Function(_) => Kind::Invalid,
+                },
                 Some(data::Object::SymbolWithPos(..)) => Kind::SymbolWithPos,
                 Some(data::Object::Backing(_)) => Kind::Backing,
                 Some(data::Object::FileChunks(_)) => Kind::Invalid,

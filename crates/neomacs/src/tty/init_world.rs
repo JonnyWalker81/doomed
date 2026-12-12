@@ -23,7 +23,10 @@
 //! (the builder's is `$HOME`), from files it did not read itself (a login
 //! shell's startup files, which `exec-path-from-shell` runs), or from the
 //! clock; a process or file watch init left open makes the build refuse
-//! to capture.
+//! to capture, and so does a dynamic module init loaded (its user
+//! pointers and functions are this process's: `Object::Module`). Modules
+//! that load lazily, after `after-init-hook` (Jinx on
+//! `emacs-startup-hook`), leave the image as it was.
 
 use romacs_vm::Vm;
 use romacs_vm::world::store::{Launch, UNPINNED, World};
@@ -103,10 +106,41 @@ pub fn restore(store: Option<PathBuf>, screen: &Screen) -> Option<Vm> {
         }
         Launch::Chain { reason } => {
             trace(&serde_json::json!({"init-world": "not used", "reason": reason}));
+            if tracing() {
+                for stale in world.stale_records() {
+                    trace(&serde_json::json!({"init-world": "stale record", "record": changed(&stale)}));
+                }
+            }
             None
         }
         Launch::Build => None,
     }
+}
+
+/// A stale record (`World::stale_records`) said briefly: its kind, path
+/// and question, and what changed: names a listing gained or lost, else
+/// each field of the answer that differs, as it was and as it is.
+fn changed(stale: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let (was, now) = (&stale["stale"], &stale["now"]);
+    let what = if was["kind"] == "dir-list" {
+        let names = |v: &Value| -> std::collections::BTreeSet<String> {
+            v["names"].as_array().into_iter().flatten().map(|n| n.as_str().map_or_else(|| n.to_string(), str::to_owned)).collect()
+        };
+        let (a, b) = (names(was), names(now));
+        // A listing keyed by a pattern (`match') went stale by the names it matches.
+        json!({"added": b.difference(&a).collect::<Vec<_>>(), "removed": a.difference(&b).collect::<Vec<_>>(), "match": was["match"]})
+    } else if let (Some(a), Some(b)) = (was["result"].as_object(), now["result"].as_object()) {
+        let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).map(|k| (k.clone(), json!([a.get(k), b.get(k)]))).collect()
+    } else {
+        json!({"result": [was["result"], now["result"]]})
+    };
+    json!({"kind": was["kind"], "probe": was["probe"], "path": was["path"], "changed": what})
+}
+
+fn tracing() -> bool {
+    std::env::var_os("NEOMACS_WORLD_TRACE").is_some()
 }
 
 /// The rest of startup in a restored session whose hosts are attached:
@@ -121,12 +155,16 @@ pub fn resume_form(args: &[String], screen: &Screen) -> String {
 /// source, the terminal session's setup, startup up to the end of the init
 /// file, then the image. Exits.
 pub fn build(store: Option<PathBuf>, cols: u16, rows: u16) -> ! {
+    background();
     let caps = super::capabilities();
     let screen = Screen { cols, rows, tty_type: std::env::var("TERM").unwrap_or_default(), cells: caps.depth.cells() };
     let Some(world) = world(store, &screen.tty_type, screen.cells) else { std::process::exit(1) };
     let code = match world.launch::<()>(Vec::new, false, |_| {}) {
         Launch::Build => {
-            if let Err(error) = world.prune_family() {
+            // Room for this world and one other of its family (this
+            // executable's init worlds): one for another environment or
+            // config, say, as each is ~830 MiB.
+            if let Err(error) = world.prune_family_keeping(2) {
                 eprintln!("neomacs-init-world: prune failed: {error}");
             }
             match built(&world, &screen, caps) {
@@ -146,6 +184,23 @@ pub fn build(store: Option<PathBuf>, cols: u16, rows: u16) -> ! {
         }
     };
     std::process::exit(code)
+}
+
+/// This builder yields to the sessions it serves: the lowest CPU priority
+/// short of idle, and its disk I/O throttled (on macOS), so a launch that
+/// found the image stale starts as fast as one without a builder.
+fn background() {
+    // SAFETY: plain system calls on this process.
+    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 15) };
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
+        }
+        // IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE (<sys/resource.h>).
+        // SAFETY: a system call on this process.
+        unsafe { setiopolicy_np(0, 0, 3) };
+    }
 }
 
 fn built(world: &World, screen: &Screen, caps: super::render::Caps) -> Result<usize, String> {
@@ -176,7 +231,7 @@ fn built(world: &World, screen: &Screen, caps: super::render::Caps) -> Result<us
 }
 
 fn trace(what: &serde_json::Value) {
-    if std::env::var_os("NEOMACS_WORLD_TRACE").is_some() {
+    if tracing() {
         eprintln!("neomacs-world: {what}");
     }
 }

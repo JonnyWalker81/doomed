@@ -132,6 +132,8 @@ fn doc_variable_records(cx, filename: Value) {
 
 defsubr! { name = "internal-subr-documentation", gnu = "doc.c:383", effect = Reads,
 fn internal_subr_documentation(cx, function: Value) {
+    // doc.c: a module function's docstring, which make_function gave it.
+    if cx.is_module_function(function) { return Ok(cx.module_function_documentation(function)); }
     if cx.kind(function) != Kind::Subr { return Ok(Value::TRUE); }
     // XSUBR (function)->doc: 0 when DOC has no record for the primitive; a
     // Romacs primitive's is its text, as a native subr's is a string in GNU.

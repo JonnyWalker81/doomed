@@ -871,6 +871,10 @@ pub(crate) fn load_discarding<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, path: 
 /// detached scope of the macro record: what it expands is no part of a
 /// compile that triggered it.
 fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compiled: bool, explicit: bool, out: Out<'_>) -> Result<()> {
+    // lread.c Fload: a module file is `module-load'ed.
+    if crate::module::is_module_path(path) {
+        return m.leaf((path, out), |vm, (path, out)| vm.load_module_file(path, out));
+    }
     let (named, path) = m.leaf(path, Vm::admitted_load)?;
     let began = crate::load_profile::begin();
     let input = crate::load_profile::timed(crate::load_profile::Phase::Read, || m.leaf((path.as_path(), compiled), Vm::load_input));
@@ -1351,18 +1355,26 @@ pub(crate) fn leave_bindings<'b, T>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, mark
 /// the search goes on.
 pub(crate) fn find_source(roots: &[PathBuf], path: &Path, nosuffix: bool, must_suffix: bool) -> Option<(PathBuf, bool)> {
     let suffixed = path.extension().is_some_and(|e| e == "el" || e == "elc");
+    // lread.c openp over `load-suffixes': a module's suffixes come first
+    // (".so", then this system's own), then ".el"; a name that already ends
+    // in ".el" or ".elc" probes for no module.
+    let modules: &[&str] = if suffixed { &[] } else { crate::module::LOAD_SUFFIXES };
     for root in roots {
         let base = root.join(path);
-        let candidates = if nosuffix {
-            vec![base]
-        } else if must_suffix && !suffixed {
-            vec![PathBuf::from(format!("{}.el", base.display()))]
+        let with = |suffix: &str| PathBuf::from(format!("{}{suffix}", base.display()));
+        let mut candidates: Vec<(PathBuf, bool)> = Vec::new();
+        if nosuffix {
+            candidates.push((base, false));
         } else {
-            vec![PathBuf::from(format!("{}.el", base.display())), base]
-        };
-        for (i, p) in candidates.into_iter().enumerate() {
+            candidates.extend(modules.iter().map(|suffix| (with(suffix), false)));
+            candidates.push((with(".el"), true));
+            if !must_suffix || suffixed {
+                candidates.push((base, false));
+            }
+        }
+        for (p, el) in candidates {
             if crate::host::probe(crate::host::Probe::IsFile, &p) {
-                return Some((p, !nosuffix && i == 0));
+                return Some((p, el));
             }
         }
     }

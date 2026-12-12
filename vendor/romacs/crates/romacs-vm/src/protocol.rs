@@ -146,6 +146,7 @@ impl Vm {
                 data::Object::Terminal(_) => Ok(json!({"type":"terminal"})),
                 data::Object::WindowConfiguration(_) => Ok(json!({"type":"window-configuration"})),
                 data::Object::Sqlite(_) => Ok(json!({"type":"sqlite"})),
+                data::Object::Module(_) => Ok(json!({"type":"user-ptr"})),
                 data::Object::Treesit(_) => Ok(json!({"type":"treesit"})),
                 data::Object::Finalizer(_) => Ok(json!({"type":"finalizer"})),
                 data::Object::SymbolWithPos(symbol, pos) => Ok(json!({"type":"symbol-with-pos","symbol":self.typed_depth(*symbol,depth+1)?,"pos":self.typed_depth(*pos,depth+1)?})),

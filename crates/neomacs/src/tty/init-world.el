@@ -24,29 +24,90 @@
 of what this process holds that a restored session cannot (a database
 connection), so the package makes its own again.")
 
+  ;; A file init reads that later sessions rewrite (a history, a cache of
+  ;; what the last session did) would stale the image after every working
+  ;; session.  Such a file is not keyed when, and only when, the resume can
+  ;; make what the image holds of it what init would have made of the file
+  ;; as it is now: each entry of `neomacs-init-world-state' names the
+  ;; variable that holds the file's name and the function that does that,
+  ;; through the package's own load function or by resetting what the
+  ;; package reads again when it next needs it.  Every other file stays
+  ;; keyed: its change makes the image stale (`NEOMACS_WORLD_TRACE=1' names
+  ;; each record that did).
+  (defvar neomacs-init-world-state
+    '(;; savehist-mode loads its file once, as it is turned on: loaded again.
+      (savehist-file . neomacs--init-world-refresh-savehist)
+      ;; transient.el's defvars read each file as the library loads: the
+      ;; same forms again.  Nothing else reads them before a transient runs.
+      (transient-history-file . neomacs--init-world-refresh-transient)
+      (transient-values-file . neomacs--init-world-refresh-transient)
+      (transient-levels-file . neomacs--init-world-refresh-transient)
+      ;; treemacs restores its workspaces from the file once
+      ;; (`treemacs--maybe-load-workspaces'): restored again if it had.
+      (treemacs-persist-file . neomacs--init-world-refresh-treemacs)
+      ;; Loaded when first needed (`bookmark-maybe-load-default-file',
+      ;; `nsm-host-settings', org-persist's index): what was loaded is let
+      ;; go, so the next need reads the file as it is now.
+      (bookmark-default-file . neomacs--init-world-refresh-bookmark)
+      (nsm-settings-file . neomacs--init-world-refresh-nsm)
+      (org-persist-directory . neomacs--init-world-refresh-org-persist)
+      ;; Read per LSP workspace (`dap--after-initialize'), never by init:
+      ;; init only asks whether it exists, as `locate-user-emacs-file'
+      ;; computes the default, whose answer is the same either way.
+      (dap-breakpoints-file . ignore))
+    "The state files the init world is not keyed on: (VARIABLE . REFRESH).
+VARIABLE's value names a file (a directory when it ends in a slash) that
+init may read and sessions rewrite; REFRESH, run as a restored session
+resumes, makes the image's copy of it what init would make of the file
+now.")
+
   (defun neomacs--init-world-state-files ()
-    "Files init reads that every session rewrites as it exits: the image
-is not keyed on them, or no image would outlive the session after it.
-Each is either a cache its package checks against its source (org-persist,
-written for several Emacsen at once) or read again by the resume
-(`neomacs--init-world-reload-state')."
+    "The files `neomacs-init-world-state' names: the image is not keyed on them."
     ;; A record names a file as it was opened: either name, through links
     ;; or not.
-    (mapcan (lambda (f) (and f (delete-dups (list (expand-file-name f) (file-truename f)))))
-            (list (and (boundp 'savehist-file) savehist-file)
-                  (and (boundp 'org-persist-directory) org-persist-directory
-                       (file-name-as-directory org-persist-directory)))))
+    (let (files)
+      (dolist (entry neomacs-init-world-state)
+        (let* ((var (car entry))
+               (f (and (boundp var) (symbol-value var))))
+          (when (stringp f)
+            (when (equal var 'org-persist-directory) (setq f (file-name-as-directory f)))
+            (dolist (name (list (expand-file-name f) (file-truename f)))
+              (unless (member name files) (push name files))))))
+      files))
 
   (defun neomacs--init-world-reload-state ()
-    "What the image holds of the state files that a later session rewrote,
-read again."
-    ;; savehist-mode loads its file once, as it is turned on.
-    (when (and (bound-and-true-p savehist-mode) (boundp 'savehist-file)
-               (file-readable-p savehist-file))
-      (condition-case err (load savehist-file nil t)
-        (error (message "savehist: %S" err))))
-    ;; org-persist reads its index when it next needs it, merged with
-    ;; the disk's on every write.
+    "Refresh what the image holds of each state file (`neomacs-init-world-state')."
+    (dolist (entry neomacs-init-world-state)
+      (when (and (boundp (car entry)) (symbol-value (car entry)))
+        (condition-case err (funcall (cdr entry) (car entry))
+          (error (message "neomacs init world: refreshing %s: %S" (car entry) err))))))
+
+  (defun neomacs--init-world-refresh-savehist (_var)
+    (when (and (bound-and-true-p savehist-mode) (file-readable-p savehist-file))
+      (load savehist-file nil t)))
+
+  (defun neomacs--init-world-refresh-transient (var)
+    (when (featurep 'transient)
+      ;; transient-history-file holds transient-history's file, and so on.
+      (set (intern (substring (symbol-name var) 0 -5))
+           (transient--read-file-contents (symbol-value var)))))
+
+  (defun neomacs--init-world-refresh-treemacs (_var)
+    (when (and (fboundp 'treemacs--restore) (get 'treemacs :state-is-restored))
+      (treemacs--restore)))
+
+  (defun neomacs--init-world-refresh-bookmark (_var)
+    (when (bound-and-true-p bookmark-bookmarks-timestamp)
+      (setq bookmark-alist nil
+            bookmark-bookmarks-timestamp nil)))
+
+  (defun neomacs--init-world-refresh-nsm (_var)
+    (when (boundp 'nsm-permanent-host-settings)
+      (setq nsm-permanent-host-settings nil)))
+
+  (defun neomacs--init-world-refresh-org-persist (_var)
+    ;; org-persist reads its index when it next needs it, merged with the
+    ;; disk's on every write.
     (when (boundp 'org-persist--index)
       (setq org-persist--index nil
             org-persist--index-hash nil

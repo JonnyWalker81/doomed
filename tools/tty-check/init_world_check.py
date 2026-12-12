@@ -17,17 +17,28 @@ start must see:
 - an environment variable the config reads, changed: not restored (the
   image is keyed on the environment), the new value; then restored;
 - the startup file edited: the image is stale, not restored, the new
-  marker; then restored with it.
+  marker; then restored with it;
+- a real session: doom_check's workflows (evil, easymotion, leader, M-x,
+  windows, magit, a commit, org, corfu, quit) in a restored session, which
+  writes Doom's state files as it works and exits (savehist, recentf,
+  transient's history, treemacs, org-persist, undo-fu-session...), and a
+  new file in Doom's cache directory; the next session is restored all the
+  same, and sees what the last one saved: its minibuffer history, its
+  transient history, its recent files, the TODO it set in Org and the
+  commit it made.
 
 It also asserts that the image's manifest names every file of the user's
 config Doom loaded (~/.doom.d, read only here), so an edit there stales
 the image the same way.
 
 `--planted-failure` makes the store lie: the manifest is rewritten to
-claim the edited file's content, so the stale image is restored. The
-check must then fail (exit 1).
+claim the edited file's content, so the stale image is restored.
+`--planted-failure stale-state` puts the state files the real session
+wrote back as they were before it, as a restored session that never
+refreshed the image's copy of them would see them. Either way the check
+must fail (exit 1).
 
-    DOOM_EMACSDIR=... DOOM_HOME=... DOOM_RUNS=... tools/tty-check/init_world_check.py [--planted-failure]
+    DOOM_EMACSDIR=... DOOM_HOME=... DOOM_RUNS=... tools/tty-check/init_world_check.py [--planted-failure [stale-state]]
 """
 
 import argparse
@@ -122,6 +133,8 @@ def session(directory, name, extra=None, cols=120, rows=36, lisp=None):
         got = d.lisp('(list (bound-and-true-p neomacs-init-world-restored) (bound-and-true-p neomacs-check-marker) '
                      '(bound-and-true-p neomacs-check-env) (abbreviate-file-name default-directory) '
                      '(mapconcat (lambda (w) (file-name-nondirectory (or (buffer-file-name (window-buffer w)) ""))) (window-list) "") (frame-width) (frame-height) (bound-and-true-p doom-modeline-mode))')
+        if isinstance(lisp, list):
+            return got, [d.lisp(expr, timeout=60) for expr in lisp]
         if lisp:
             return got, d.lisp(lisp)
     finally:
@@ -156,6 +169,79 @@ def forge(marker):
             os.chmod(manifest, 0o400)
 
 
+REAL_WORKFLOWS = ("startup", "evil", "easymotion", "leader", "m-x", "windows", "magit", "magit-commit", "org", "corfu", "quit")
+# The state files the real session writes that a planted failure puts back.
+STATE_FILES = (".local/cache/savehist", ".local/cache/recentf", ".local/etc/transient/history")
+
+
+def real_session(planted):
+    """A working session in a restored image, then the next session: restored,
+    and seeing what the working one saved."""
+    emacsdir = str(dc.doom_tty.batch.EMACSDIR)
+    saved = {}
+    if planted:
+        for rel in STATE_FILES:
+            path = os.path.join(emacsdir, rel)
+            saved[path] = open(path, "rb").read() if os.path.exists(path) else None
+    root = dc.project("neomacs")
+    notes = os.path.join(root, "notes.org")
+    # The sandbox's state files outlive a run: this run's own marks.
+    nonce = f"neomacs-check-{os.getpid()}-{int(time.time())}"
+    recent = os.path.join(WORK, "dir1", f"{nonce}.txt")
+    with open(recent, "w") as f:
+        f.write("recent\n")
+    sandbox = dc.doom_tty.environment("neomacs")["EMACSLOADPATH"]
+    env = {"EMACSLOADPATH": f"{SITE}:{sandbox}", "NEOMACS_WORLD_STORE": STORE}
+    d = dc.Doom("neomacs", [os.path.join(root, "evil.txt")], env)
+    try:
+        if d.lisp("(bound-and-true-p neomacs-init-world-restored)") != "t":
+            raise Failed("the working session did not start from the image")
+        d.lisp(f'(progn (add-to-history (quote minibuffer-history) "{nonce}") '
+               f'(setf (alist-get (quote neomacs-check) transient-history) (list "{nonce}")) t)')
+        d.visit(recent)
+        failed = []
+        for name in REAL_WORKFLOWS:
+            if d.s.status is not None:
+                raise Failed(f"the working session exited before {name}")
+            if not dc.run(name, lambda: (d.reset(), dc.WORKFLOWS[name](d, root)), {}):
+                failed.append(name)
+        if failed:
+            raise Failed(f"workflows failed in the restored session: {failed}")
+    finally:
+        d.close()
+    if d.s.status != 0:
+        raise Failed(f"the working session did not exit cleanly: {d.s.status}")
+    # A new file in Doom's cache directory keys nothing.
+    stray = os.path.join(emacsdir, ".local/cache/neomacs-check-stray")
+    with open(stray, "w") as f:
+        f.write("x\n")
+    for path, data in saved.items():
+        if data is None:
+            os.remove(path)
+        else:
+            with open(path, "wb") as f:
+                f.write(data)
+    try:
+        got, seen = session("dir1", "dir1.txt", lisp=[
+            f'(and (member "{nonce}" minibuffer-history) t)',
+            '(alist-get (quote neomacs-check) transient-history)',
+            f'(progn (recentf-mode 1) (and (member "{recent}" (mapcar (function expand-file-name) recentf-list)) t))',
+            f'(with-current-buffer (find-file-noselect "{notes}") (goto-char (point-min)) '
+            # The text alone: Jinx's jit-lock marks it (`fontified', and in GNU `jinx--pending').
+            '(re-search-forward "^[*] .*Task") (substring-no-properties (org-get-todo-state)))',
+            f'(let ((default-directory "{root}/")) (car (process-lines "git" "log" "-1" "--format=%s")))'])
+    finally:
+        os.remove(stray)
+    expect("after a real session", got, True, "A", "dir1", "dir1.txt")
+    seen = [v.strip() for v in seen]
+    want = ["t", f'("{nonce}")', "t", '"TODO"', '"doom-check commit"']
+    what = ["minibuffer history", "transient history", "recent files", "Org TODO", "last commit"]
+    wrong = [f"{w}: {g} (want {x})" for w, g, x in zip(what, seen, want) if g != x]
+    if wrong:
+        raise Failed("the restored session after a real one saw " + "; ".join(wrong))
+    print(f"PASS real session: the next restored session saw {' '.join(seen)}", flush=True)
+
+
 def run_checks(planted):
     setup()
     config_with("A")
@@ -163,6 +249,9 @@ def run_checks(planted):
     builders_idle()
     expect("warm start", session("dir1", "dir1.txt"), True, "A", "dir1", "dir1.txt")
     config_keyed()
+    if planted == "stale-state":
+        real_session(True)
+        return
     if planted:
         forge("B")
         expect("startup file edited (planted: manifest forged)", session("dir1", "dir1.txt"), False, "B", "dir1", "dir1.txt")
@@ -179,6 +268,7 @@ def run_checks(planted):
     if not history.startswith("t"):
         raise Failed("the last session's history is not in the restored session's")
     print("PASS history: the last session's minibuffer history is restored", flush=True)
+    real_session(False)
     expect("environment changed", session("dir1", "dir1.txt", {"NEOMACS_CHECK_VALUE": "x"}), False, "A", "dir1", "dir1.txt", env="x")
     builders_idle()
     expect("environment kept", session("dir1", "dir1.txt", {"NEOMACS_CHECK_VALUE": "x"}), True, "A", "dir1", "dir1.txt", env="x")
@@ -190,7 +280,7 @@ def run_checks(planted):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--planted-failure", action="store_true")
+    parser.add_argument("--planted-failure", nargs="?", const="manifest", choices=("manifest", "stale-state"))
     parser.add_argument("--keep", action="store_true", help="keep the private store")
     args = parser.parse_args()
     try:

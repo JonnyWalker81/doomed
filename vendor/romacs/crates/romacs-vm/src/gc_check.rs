@@ -246,6 +246,7 @@ impl Vm {
                 match &mut self.objects.collector_entries_mut()[i] {
                     Vector(slots) | Record(slots) => slots.iter_mut().for_each(&mut push),
                     Finalizer(function) | SymbolWithPos(function, _) => push(function),
+                    Module(native) => native.visit_values(&mut push),
                     String(s) | RawString(s) => self.store_pool.trace_runs_props(s.properties.runs(), s.properties.has_uninterned_key(), |v| values.push(v)),
                     HashTable(t) if t.weakness == hash::Weakness::None => t.visit_values(&mut push),
                     HashTable(_) => {}

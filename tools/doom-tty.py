@@ -37,7 +37,7 @@ def environment(emacs="neomacs"):
     if emacs == "neomacs":
         env["ROMACS_RUNTIME_ROOT"] = os.environ.get("ROMACS_RUNTIME_ROOT", str(REPO / "vendor/romacs"))
         # The world store defaults under XDG_CACHE_HOME, the sandbox's here.
-        env.update({k: os.environ[k] for k in ("ROMACS_WORLD", "NEOMACS_WORLD_STORE", "NEOMACS_WORLD_TRACE") if k in os.environ})
+        env.update({k: os.environ[k] for k in ("ROMACS_WORLD", "NEOMACS_INIT_WORLD", "NEOMACS_WORLD_STORE", "NEOMACS_WORLD_TRACE") if k in os.environ})
     return env
 
 

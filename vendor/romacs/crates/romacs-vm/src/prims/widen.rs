@@ -391,7 +391,7 @@ fn get_load_suffixes(cx) {
             if !seen_exts.insert(ext_tail.0) { return Err(Fault::Circular(exts)); }
             ext_tail = next_ext;
             if cx.string_bytes(ext).is_ok_and(|b| !b.is_empty())
-                && cx.string_bytes(suffix).is_ok_and(|b| b.ends_with(b".so"))
+                && cx.string_bytes(suffix).is_ok_and(|b| crate::module::LOAD_SUFFIXES.iter().any(|m| b.ends_with(m.as_bytes())))
             {
                 let jka = cx.intern("jka-compr-load-suffixes");
                 let list = cx.variable_value(jka)?.ok_or_else(|| Fault::VoidVariable(jka))?;
