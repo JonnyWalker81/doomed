@@ -338,11 +338,13 @@ impl Backtrace {
         self.excursions.push(Excursion { marker, window, at, dynamic });
     }
     /// The `save-excursion` of MARKER ends: drop its record, and any newer
-    /// one an abandoned body left.
-    pub fn excursion_end(&mut self, marker: Value) {
-        if let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) {
-            self.excursions.truncate(at);
-        }
+    /// one an abandoned body left. Returns the window it recorded, nil
+    /// without a record.
+    pub fn excursion_end(&mut self, marker: Value) -> Value {
+        let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) else { return Value::NIL };
+        let window = self.excursions[at].window;
+        self.excursions.truncate(at);
+        window
     }
 }
 /// One step of `backtrace-eval`'s unrewind, in the order the stack made

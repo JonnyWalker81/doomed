@@ -1,14 +1,11 @@
 //! GNU editfns.c:776-840: an excursion is a left-biased point marker,
 //! not a numeric position or a binding of the current-buffer slot.
-use crate::{Builder, Form, Op, Primitive, Result, Value, Vm, annotations::Marker, coordinates::ByteOffset, data::Object};
+use crate::{Builder, Form, Op, Result, Value, Vm, annotations::Marker, coordinates::ByteOffset, data::Object};
 use romacs_store::Bias;
 
 impl Vm {
-    // Use immutable native callable constants: rebinding Lisp function cells
+    // Immutable native callable constants: rebinding Lisp function cells
     // inside BODY must not intercept a special form's save/restore machinery.
-    fn excursion_call(b: &mut Builder, primitive: Primitive, args: &[usize]) -> usize {
-        Self::native_call(b, Value::reference(primitive as usize, 6), args)
-    }
     pub(super) fn native_call(b: &mut Builder, callable: Value, args: &[usize]) -> usize {
         let target = b.reg();
         b.emit(Op::Const(target, callable));
@@ -22,39 +19,19 @@ impl Vm {
         dest
     }
 
+    /// Two native calls: `romacs--save-excursion` makes the point marker and
+    /// records the window showing the buffer (`Backtrace::excursions`);
+    /// `romacs--restore-excursion` restores buffer and point, then that
+    /// window's point (`restore_excursion_window`).
     pub(super) fn save_excursion(&mut self, b: &mut Builder, body: &[crate::node::Node<'_>]) -> Result<usize> {
-        use Primitive::*;
         let subr = |name| crate::prim::subr_named(name).expect("save-excursion subr");
         let marker = Self::native_call(b, subr("romacs--save-excursion"), &[]);
-        let window = Self::excursion_call(b, SelectedWindow, &[]);
-        let shown = Self::excursion_call(b, WindowBuffer, &[window]);
-        let original = Self::native_call(b, subr("current-buffer"), &[]);
-        let was_shown = Self::excursion_call(b, Eq, &[shown, original]);
         let dest = b.reg();
         let protect = b.emit(Op::Protect(dest, 0, 0));
         let result = self.progn_nodes(b, body)?;
         b.emit(Op::LeaveProtect(result));
         let cleanup = b.code.len();
-        let buffer = Self::native_call(b, subr("romacs--restore-excursion"), &[marker]);
-        let dead = b.emit(Op::Unless(buffer, 0));
-        let not_shown = b.emit(Op::Unless(was_shown, 0));
-        let live = Self::excursion_call(b, WindowLiveP, &[window]);
-        let dead_window = b.emit(Op::Unless(live, 0));
-        let selected = Self::excursion_call(b, SelectedWindow, &[]);
-        let same = Self::excursion_call(b, Eq, &[window, selected]);
-        let different = b.emit(Op::Unless(same, 0));
-        let same_window = b.emit(Op::Jump(0));
-        b.code[different] = Op::Unless(same, b.code.len());
-        let shown_now = Self::excursion_call(b, WindowBuffer, &[window]);
-        let still_shown = Self::excursion_call(b, Eq, &[shown_now, buffer]);
-        let changed = b.emit(Op::Unless(still_shown, 0));
-        let restored = Self::native_call(b, subr("point"), &[]);
-        Self::excursion_call(b, SetWindowPoint, &[window, restored]);
-        let end = b.code.len();
-        for (branch, reg) in [(dead, buffer), (not_shown, was_shown), (dead_window, live), (changed, still_shown)] {
-            b.code[branch] = Op::Unless(reg, end);
-        }
-        b.code[same_window] = Op::Jump(end);
+        Self::native_call(b, subr("romacs--restore-excursion"), &[marker]);
         b.emit(Op::ResumeExit);
         b.code[protect] = Op::Protect(dest, cleanup, b.code.len());
         Ok(dest)
@@ -94,6 +71,21 @@ impl Vm {
         b.emit(Op::ResumeExit);
         b.code[protect] = Op::Protect(dest, cleanup, b.code.len());
         Ok(dest)
+    }
+
+    /// editfns.c save_excursion_restore's window half: WINDOW, the selected
+    /// window when the excursion began if it showed the buffer then (else
+    /// nil), gets BUFFER's point when another window is selected now and
+    /// WINDOW, still live, still shows BUFFER, the restored current buffer
+    /// (nil when it was killed).
+    pub(crate) fn restore_excursion_window(&mut self, window: Value, buffer: Value) -> Result<()> {
+        if window == Value::NIL || buffer == Value::NIL { return Ok(()); }
+        if !matches!(self.object_if(window), Some(Object::Window(w)) if w.live()) { return Ok(()); }
+        if window == self.selected_window_value()? || self.window(window)?.buffer != buffer { return Ok(()); }
+        let point = self.current_text()?.pt()?;
+        let marker = self.window(window)?.point;
+        self.set_marker_object(marker, Value::integer(point)?, buffer)?;
+        Ok(())
     }
 
     /// editfns.c save_excursion_save: a left-biased marker at point.

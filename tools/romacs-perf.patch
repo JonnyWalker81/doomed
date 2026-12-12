@@ -1,5 +1,5 @@
 diff --color -ruN --exclude target preperf/crates/romacs-regex/src/engine/optimize.rs cur/crates/romacs-regex/src/engine/optimize.rs
---- preperf/crates/romacs-regex/src/engine/optimize.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-regex/src/engine/optimize.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-regex/src/engine/optimize.rs	2026-12-11 08:34:18
 @@ -68,6 +68,25 @@
      Some(total)
@@ -71,7 +71,7 @@ diff --color -ruN --exclude target preperf/crates/romacs-regex/src/engine/optimi
              | RegexOp::OnFailureJumpLoop | RegexOp::OnFailureJumpNastyloop | RegexOp::OnFailureJumpSmart);
          if jumps && (pc as i64) + 3 + i64::from(extract_number(bytecode, pc + 1)) > dot as i64 {
 diff --color -ruN --exclude target preperf/crates/romacs-regex/src/lib.rs cur/crates/romacs-regex/src/lib.rs
---- preperf/crates/romacs-regex/src/lib.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-regex/src/lib.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-regex/src/lib.rs	2026-12-11 08:34:18
 @@ -75,7 +75,7 @@
  // Match.
@@ -82,8 +82,270 @@ diff --color -ruN --exclude target preperf/crates/romacs-regex/src/lib.rs cur/cr
  pub use engine::line_local::pattern_is_line_local;
  pub use engine::search::{HorizonSearch, re_search, re_search_horizon};
  // Host boundary: syntax and case.
+diff --color -ruN --exclude target preperf/crates/romacs-store/src/anchors.rs cur/crates/romacs-store/src/anchors.rs
+--- preperf/crates/romacs-store/src/anchors.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-store/src/anchors.rs	2026-12-11 18:49:33
+@@ -124,8 +124,24 @@
+     has_tags: [bool; 2],
+     free: u32,
+     born: u64,
++    /// The newest few anchors, kept out of the trees while they last:
++    /// `save-excursion`'s point marker is made and dropped around a body
++    /// that seldom edits, and a tree insertion and removal cost far more
++    /// than that body's work. Edits move them here as the trees move
++    /// theirs; past `PENDING_MAX` the oldest goes into its tree.
++    pending: Vec<Pending>,
+ }
+ 
++const PENDING_MAX: usize = 8;
++
++#[derive(Clone, Copy)]
++struct Pending {
++    id: AnchorId,
++    pos: u32,
++    right: bool,
++    birth: u64,
++}
++
+ impl Default for Anchors {
+     fn default() -> Self {
+         Self {
+@@ -135,6 +151,7 @@
+             has_tags: [false; 2],
+             free: NIL,
+             born: 0,
++            pending: Vec::new(),
+         }
+     }
+ }
+@@ -448,15 +465,31 @@
+     /// How many anchors there are.
+     #[must_use]
+     pub fn len(&self) -> usize {
+-        self.slots.len()
++        self.slots.len() + self.pending.len()
+     }
+ 
+     /// Whether there are none.
+     #[must_use]
+     pub fn is_empty(&self) -> bool {
++        self.slots.len() == 0 && self.pending.is_empty()
++    }
++
++    /// Whether the trees hold no anchor (pending ones aside).
++    fn trees_empty(&self) -> bool {
+         self.slots.len() == 0
+     }
+ 
++    fn pending_index(&self, id: AnchorId) -> Option<usize> {
++        self.pending.iter().position(|p| p.id == id)
++    }
++
++    /// Put the oldest pending anchor into its tree.
++    fn settle_oldest(&mut self) {
++        let p = self.pending.remove(0);
++        let bias = bias_of(p.right);
++        self.create_in_tree(p.id, p.pos as usize, bias, p.birth);
++    }
++
+     #[inline]
+     fn resolve_entry(&self, slot: u32) -> Option<usize> {
+         let e = self.e(slot);
+@@ -475,18 +508,27 @@
+     /// Where ID is, None for an unknown id.
+     #[must_use]
+     pub fn resolve(&self, id: AnchorId) -> Option<usize> {
++        if let Some(i) = self.pending_index(id) {
++            return usize::try_from(self.pending[i].pos).ok();
++        }
+         self.resolve_entry(self.slot(id)?)
+     }
+ 
+     /// ID's insertion type.
+     #[must_use]
+     pub fn bias(&self, id: AnchorId) -> Option<Bias> {
++        if let Some(i) = self.pending_index(id) {
++            return Some(bias_of(self.pending[i].right));
++        }
+         Some(bias_of(self.e(self.slot(id)?).right))
+     }
+ 
+     /// When ID was made relative to the others: GNU's marker chain order.
+     #[must_use]
+     pub fn birth(&self, id: AnchorId) -> Option<u64> {
++        if let Some(i) = self.pending_index(id) {
++            return Some(self.pending[i].birth);
++        }
+         Some(self.e(self.slot(id)?).birth)
+     }
+ 
+@@ -517,8 +559,26 @@
+ 
+     /// Make ID at POS, or move it there when it exists.
+     pub fn create(&mut self, id: AnchorId, pos: usize, bias: Bias) {
++        if let Some(i) = self.pending_index(id) {
++            (self.pending[i].pos, self.pending[i].right) = (narrow(pos), bias == Bias::Right);
++            return;
++        }
++        if let Some(old) = self.slot(id) {
++            self.move_slot(old, pos, bias);
++            return;
++        }
++        if self.pending.len() == PENDING_MAX {
++            self.settle_oldest();
++        }
++        self.pending.push(Pending { id, pos: narrow(pos), right: bias == Bias::Right, birth: self.born });
++        self.born += 1;
++    }
++
++    /// Put ID, known to neither the trees nor the pending set, at POS in
++    /// its tree with BIRTH.
++    fn create_in_tree(&mut self, id: AnchorId, pos: usize, bias: Bias, birth: u64) {
+         let mut created = NIL;
+-        let entry = Self::fresh_entry(id, pos, bias, self.born);
++        let entry = Self::fresh_entry(id, pos, bias, birth);
+         let existing = self.slots.insert_or_get(id, || {
+             let slot = if self.free == NIL {
+                 self.arena.push(entry);
+@@ -532,16 +592,15 @@
+             created = slot;
+             slot
+         });
+-        if let Some(old) = existing {
+-            self.move_slot(old, pos, bias);
+-            return;
+-        }
+-        self.born += 1;
++        debug_assert!(existing.is_none(), "create_in_tree: {id:?} already in a tree");
+         self.place_at(created, narrow(pos), usize::from(bias == Bias::Right));
+     }
+ 
+     /// Drop ID and return its last byte position; None when it is unknown.
+     pub fn remove_with_pos(&mut self, id: AnchorId) -> Option<usize> {
++        if let Some(i) = self.pending_index(id) {
++            return usize::try_from(self.pending.remove(i).pos).ok();
++        }
+         let slot = self.slots.remove(&id)?;
+         let pos = self.detach(slot);
+         let free = self.free;
+@@ -558,6 +617,10 @@
+ 
+     /// Move ID to POS with BIAS; false when it is unknown.
+     pub fn set(&mut self, id: AnchorId, pos: usize, bias: Bias) -> bool {
++        if let Some(i) = self.pending_index(id) {
++            (self.pending[i].pos, self.pending[i].right) = (narrow(pos), bias == Bias::Right);
++            return true;
++        }
+         let Some(slot) = self.slot(id) else {
+             return false;
+         };
+@@ -572,6 +635,14 @@
+             return;
+         }
+         let pos = narrow(pos);
++        for p in &mut self.pending {
++            if p.pos > pos || (p.pos == pos && (before_markers || p.right)) {
++                p.pos = p.pos.wrapping_add(narrow(len));
++            }
++        }
++        if self.trees_empty() {
++            return;
++        }
+         let left = if before_markers {
+             pos
+         } else {
+@@ -587,6 +658,16 @@
+             return;
+         }
+         let (a, b) = (narrow(a), narrow(b));
++        for p in &mut self.pending {
++            if p.pos > b {
++                p.pos -= b - a;
++            } else if p.pos > a {
++                p.pos = a;
++            }
++        }
++        if self.trees_empty() {
++            return;
++        }
+         for tree in 0..2 {
+             let tagged = self.has_tags[tree];
+             let (lo, rest) = self.split(self.roots[tree], a + 1, tagged);
+@@ -619,6 +700,12 @@
+         if self.is_empty() {
+             return;
+         }
++        for p in &mut self.pending {
++            p.pos = SpanMap { spans, next: 0, gone: 0 }.at(p.pos);
++        }
++        if self.trees_empty() {
++            return;
++        }
+         let (a, b) = (narrow(first.start), narrow(last.end));
+         let gone = narrow(spans.iter().map(std::ops::Range::len).sum());
+         for tree in 0..2 {
+@@ -655,7 +742,8 @@
+             return false;
+         }
+         let range = (narrow(a), narrow(b));
+-        self.roots.iter().any(|&root| self.has_in_range(root, KEEP, range))
++        self.pending.iter().any(|p| p.pos >= range.0 && p.pos <= range.1)
++            || self.roots.iter().any(|&root| self.has_in_range(root, KEEP, range))
+     }
+ 
+     /// The anchors at positions A..=B, ordered by position, left-biased
+@@ -685,6 +773,12 @@
+                 out.push((id, pos, bias_of(!take_left)));
+             }
+         }
++        if self.pending.iter().any(|p| p.pos >= range.0 && p.pos <= range.1) {
++            for p in self.pending.iter().filter(|p| p.pos >= range.0 && p.pos <= range.1) {
++                out.push((p.id, p.pos as usize, bias_of(p.right)));
++            }
++            out.sort_by_key(|&(_, pos, bias)| (pos, bias));
++        }
+         out
+     }
+ 
+@@ -713,6 +807,9 @@
+                 }
+             }
+         }
++        for p in self.pending.iter().filter(|p| p.pos > key) {
++            best = Some(best.map_or(p.pos, |b| b.min(p.pos)));
++        }
+         best.map(|p| p as usize)
+     }
+ 
+@@ -744,6 +841,9 @@
+                 }
+             }
+         }
++        for p in self.pending.iter().filter(|p| p.pos < key) {
++            best = Some(best.map_or(p.pos, |b| b.max(p.pos)));
++        }
+         best.map(|p| p as usize)
+     }
+ 
+@@ -754,12 +854,15 @@
+         for root in self.roots {
+             self.collect(root, KEEP, (0, u32::MAX), &mut found);
+         }
+-        found.into_iter().map(|(_, pos)| pos as usize).collect()
++        found.into_iter().map(|(_, pos)| pos as usize).chain(self.pending.iter().map(|p| p.pos as usize)).collect()
+     }
+ 
+     /// Moves every anchor to F of its position; F keeps their order, so
+     /// the trees keep their shape: O(m).
+     pub fn remap(&mut self, f: &impl Fn(usize) -> usize) {
++        for p in &mut self.pending {
++            p.pos = narrow(f(p.pos as usize));
++        }
+         let mut todo: Vec<u32> = self.roots.into_iter().filter(|&t| t != NIL).collect();
+         while let Some(t) = todo.pop() {
+             let Entry { l, r, pos, .. } = self.push_entry(t);
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/annotation_primitives.rs cur/crates/romacs-vm/src/annotation_primitives.rs
---- preperf/crates/romacs-vm/src/annotation_primitives.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-vm/src/annotation_primitives.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-vm/src/annotation_primitives.rs	2026-12-11 13:57:09
 @@ -443,15 +443,34 @@
      /// (`overlay_order::compare_overlays`), so making, moving or deleting
@@ -131,6 +393,28 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/annotation_primi
          }
          if decorated && start == end {
              let evaporate = self.intern("evaporate");
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/backtrace.rs cur/crates/romacs-vm/src/backtrace.rs
+--- preperf/crates/romacs-vm/src/backtrace.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/backtrace.rs	2026-12-11 19:13:56
+@@ -338,11 +338,13 @@
+         self.excursions.push(Excursion { marker, window, at, dynamic });
+     }
+     /// The `save-excursion` of MARKER ends: drop its record, and any newer
+-    /// one an abandoned body left.
+-    pub fn excursion_end(&mut self, marker: Value) {
+-        if let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) {
+-            self.excursions.truncate(at);
+-        }
++    /// one an abandoned body left. Returns the window it recorded, nil
++    /// without a record.
++    pub fn excursion_end(&mut self, marker: Value) -> Value {
++        let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) else { return Value::NIL };
++        let window = self.excursions[at].window;
++        self.excursions.truncate(at);
++        window
+     }
+ }
+ /// One step of `backtrace-eval`'s unrewind, in the order the stack made
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/buffer.rs cur/crates/romacs-vm/src/buffer.rs
 --- preperf/crates/romacs-vm/src/buffer.rs	2026-12-10 18:14:32
 +++ cur/crates/romacs-vm/src/buffer.rs	2026-12-11 14:08:48
@@ -664,7 +948,7 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/display_stats.rs
  /// the VM's counts as the last reset read them.
  #[derive(Clone, Copy, Debug, Default, romacs_snapshot::Snapshot)]
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/host_input.rs cur/crates/romacs-vm/src/host_input.rs
---- preperf/crates/romacs-vm/src/host_input.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-vm/src/host_input.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-vm/src/host_input.rs	2026-12-11 07:19:15
 @@ -564,7 +564,7 @@
          // current there is nothing to show, so the block is skipped, as
@@ -725,7 +1009,7 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/host_input.rs cu
  }
  
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/lib.rs cur/crates/romacs-vm/src/lib.rs
---- preperf/crates/romacs-vm/src/lib.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-vm/src/lib.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-vm/src/lib.rs	2026-12-11 13:28:27
 @@ -182,7 +182,7 @@
  mod motion;
@@ -777,8 +1061,28 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prim/leaf/search
      fn formatted_error(&mut self, message: &str) -> Fault {
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prim.rs cur/crates/romacs-vm/src/prim.rs
 --- preperf/crates/romacs-vm/src/prim.rs	2026-12-10 18:14:32
-+++ cur/crates/romacs-vm/src/prim.rs	2026-12-11 14:08:48
-@@ -975,7 +975,7 @@
++++ cur/crates/romacs-vm/src/prim.rs	2026-12-11 19:14:03
+@@ -628,14 +628,16 @@
+             let mut at = self.vm.backtrace_top();
+             if own { at = self.vm.backtrace_step(at).map_or(at, |(_, below)| below); }
+             let dynamic = self.vm.mutator.dynamic.len();
+-            // Only `backtrace-eval` reads it: a frame without windows records none.
++            // `backtrace-eval` and the restore read it: a frame without windows records none.
+             let window = self.vm.excursion_window().unwrap_or(Value::NIL);
+             self.vm.mutator.backtrace.excursion_begin(marker, window, at, dynamic);
+             Ok(marker)
+         }
+         pub(crate) fn restore_excursion_data(&mut self, data: Value) -> std::result::Result<Value, Fault> {
+-            self.vm.mutator.backtrace.excursion_end(data);
+-            self.vm.restore_excursion_data(data).map_err(Fault::Error)
++            let window = self.vm.mutator.backtrace.excursion_end(data);
++            let buffer = self.vm.restore_excursion_data(data).map_err(Fault::Error)?;
++            self.vm.restore_excursion_window(window, buffer).map_err(Fault::Error)?;
++            Ok(buffer)
+         }
+         pub(crate) fn save_restriction_data(&mut self) -> std::result::Result<Value, Fault> {
+             self.vm.save_restriction_data().map_err(Fault::Error)
+@@ -975,7 +977,7 @@
          }
          pub fn clear_string(&mut self, value: Value) -> std::result::Result<Value, Fault> {
              if Vm::image_value(value) { return Err(self.read_only(value)); }
@@ -787,7 +1091,7 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prim.rs cur/crat
              let bytes=self.string_view(value)?.bytes.len();
              // The old text is wiped where it lies, not only replaced.
              let i = self.writable_object(value)?;
-@@ -1039,7 +1039,7 @@
+@@ -1039,7 +1041,7 @@
          }
          pub fn fill_string(&mut self, value: Value, code: u32) -> std::result::Result<Value, Fault> {
              if Vm::image_value(value) { return Err(self.read_only(value)); }
@@ -817,7 +1121,7 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prims/search.rs 
  
  // A buffer replacement is replace_range with its hooks, undo and match-data
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/regexp.rs cur/crates/romacs-vm/src/regexp.rs
---- preperf/crates/romacs-vm/src/regexp.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-vm/src/regexp.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-vm/src/regexp.rs	2026-12-11 11:47:43
 @@ -824,10 +824,15 @@
          if !multibyte {
@@ -1030,6 +1334,93 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/regexp_chunked.r
      fn search_forward(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, limit: usize) -> Option<(usize, MatchRegisters)> {
          let mut at = origin;
          while at <= limit {
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/save_excursion.rs cur/crates/romacs-vm/src/save_excursion.rs
+--- preperf/crates/romacs-vm/src/save_excursion.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/save_excursion.rs	2026-12-11 19:14:10
+@@ -1,14 +1,11 @@
+ //! GNU editfns.c:776-840: an excursion is a left-biased point marker,
+ //! not a numeric position or a binding of the current-buffer slot.
+-use crate::{Builder, Form, Op, Primitive, Result, Value, Vm, annotations::Marker, coordinates::ByteOffset, data::Object};
++use crate::{Builder, Form, Op, Result, Value, Vm, annotations::Marker, coordinates::ByteOffset, data::Object};
+ use romacs_store::Bias;
+ 
+ impl Vm {
+-    // Use immutable native callable constants: rebinding Lisp function cells
++    // Immutable native callable constants: rebinding Lisp function cells
+     // inside BODY must not intercept a special form's save/restore machinery.
+-    fn excursion_call(b: &mut Builder, primitive: Primitive, args: &[usize]) -> usize {
+-        Self::native_call(b, Value::reference(primitive as usize, 6), args)
+-    }
+     pub(super) fn native_call(b: &mut Builder, callable: Value, args: &[usize]) -> usize {
+         let target = b.reg();
+         b.emit(Op::Const(target, callable));
+@@ -22,39 +19,19 @@
+         dest
+     }
+ 
++    /// Two native calls: `romacs--save-excursion` makes the point marker and
++    /// records the window showing the buffer (`Backtrace::excursions`);
++    /// `romacs--restore-excursion` restores buffer and point, then that
++    /// window's point (`restore_excursion_window`).
+     pub(super) fn save_excursion(&mut self, b: &mut Builder, body: &[crate::node::Node<'_>]) -> Result<usize> {
+-        use Primitive::*;
+         let subr = |name| crate::prim::subr_named(name).expect("save-excursion subr");
+         let marker = Self::native_call(b, subr("romacs--save-excursion"), &[]);
+-        let window = Self::excursion_call(b, SelectedWindow, &[]);
+-        let shown = Self::excursion_call(b, WindowBuffer, &[window]);
+-        let original = Self::native_call(b, subr("current-buffer"), &[]);
+-        let was_shown = Self::excursion_call(b, Eq, &[shown, original]);
+         let dest = b.reg();
+         let protect = b.emit(Op::Protect(dest, 0, 0));
+         let result = self.progn_nodes(b, body)?;
+         b.emit(Op::LeaveProtect(result));
+         let cleanup = b.code.len();
+-        let buffer = Self::native_call(b, subr("romacs--restore-excursion"), &[marker]);
+-        let dead = b.emit(Op::Unless(buffer, 0));
+-        let not_shown = b.emit(Op::Unless(was_shown, 0));
+-        let live = Self::excursion_call(b, WindowLiveP, &[window]);
+-        let dead_window = b.emit(Op::Unless(live, 0));
+-        let selected = Self::excursion_call(b, SelectedWindow, &[]);
+-        let same = Self::excursion_call(b, Eq, &[window, selected]);
+-        let different = b.emit(Op::Unless(same, 0));
+-        let same_window = b.emit(Op::Jump(0));
+-        b.code[different] = Op::Unless(same, b.code.len());
+-        let shown_now = Self::excursion_call(b, WindowBuffer, &[window]);
+-        let still_shown = Self::excursion_call(b, Eq, &[shown_now, buffer]);
+-        let changed = b.emit(Op::Unless(still_shown, 0));
+-        let restored = Self::native_call(b, subr("point"), &[]);
+-        Self::excursion_call(b, SetWindowPoint, &[window, restored]);
+-        let end = b.code.len();
+-        for (branch, reg) in [(dead, buffer), (not_shown, was_shown), (dead_window, live), (changed, still_shown)] {
+-            b.code[branch] = Op::Unless(reg, end);
+-        }
+-        b.code[same_window] = Op::Jump(end);
++        Self::native_call(b, subr("romacs--restore-excursion"), &[marker]);
+         b.emit(Op::ResumeExit);
+         b.code[protect] = Op::Protect(dest, cleanup, b.code.len());
+         Ok(dest)
+@@ -94,6 +71,21 @@
+         b.emit(Op::ResumeExit);
+         b.code[protect] = Op::Protect(dest, cleanup, b.code.len());
+         Ok(dest)
++    }
++
++    /// editfns.c save_excursion_restore's window half: WINDOW, the selected
++    /// window when the excursion began if it showed the buffer then (else
++    /// nil), gets BUFFER's point when another window is selected now and
++    /// WINDOW, still live, still shows BUFFER, the restored current buffer
++    /// (nil when it was killed).
++    pub(crate) fn restore_excursion_window(&mut self, window: Value, buffer: Value) -> Result<()> {
++        if window == Value::NIL || buffer == Value::NIL { return Ok(()); }
++        if !matches!(self.object_if(window), Some(Object::Window(w)) if w.live()) { return Ok(()); }
++        if window == self.selected_window_value()? || self.window(window)?.buffer != buffer { return Ok(()); }
++        let point = self.current_text()?.pt()?;
++        let marker = self.window(window)?.point;
++        self.set_marker_object(marker, Value::integer(point)?, buffer)?;
++        Ok(())
+     }
+ 
+     /// editfns.c save_excursion_save: a left-biased marker at point.
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/shown_rows.rs cur/crates/romacs-vm/src/shown_rows.rs
 --- preperf/crates/romacs-vm/src/shown_rows.rs	2026-12-10 18:14:32
 +++ cur/crates/romacs-vm/src/shown_rows.rs	2026-12-11 14:28:10
@@ -1259,7 +1650,7 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/shown_rows.rs cu
  
      /// Keep WALK for its window's next question, under the key it holds,
 diff --color -ruN --exclude target preperf/crates/romacs-vm/src/ui.rs cur/crates/romacs-vm/src/ui.rs
---- preperf/crates/romacs-vm/src/ui.rs	2026-12-11 14:24:23
+--- preperf/crates/romacs-vm/src/ui.rs	2026-12-11 19:22:53
 +++ cur/crates/romacs-vm/src/ui.rs	2026-12-11 07:19:15
 @@ -36,6 +36,10 @@
      pub(crate) host_wait: Option<HostWait>,

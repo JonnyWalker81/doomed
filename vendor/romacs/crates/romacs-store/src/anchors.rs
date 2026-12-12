@@ -124,6 +124,22 @@ pub struct Anchors {
     has_tags: [bool; 2],
     free: u32,
     born: u64,
+    /// The newest few anchors, kept out of the trees while they last:
+    /// `save-excursion`'s point marker is made and dropped around a body
+    /// that seldom edits, and a tree insertion and removal cost far more
+    /// than that body's work. Edits move them here as the trees move
+    /// theirs; past `PENDING_MAX` the oldest goes into its tree.
+    pending: Vec<Pending>,
+}
+
+const PENDING_MAX: usize = 8;
+
+#[derive(Clone, Copy)]
+struct Pending {
+    id: AnchorId,
+    pos: u32,
+    right: bool,
+    birth: u64,
 }
 
 impl Default for Anchors {
@@ -135,6 +151,7 @@ impl Default for Anchors {
             has_tags: [false; 2],
             free: NIL,
             born: 0,
+            pending: Vec::new(),
         }
     }
 }
@@ -448,13 +465,29 @@ impl Anchors {
     /// How many anchors there are.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.slots.len()
+        self.slots.len() + self.pending.len()
     }
 
     /// Whether there are none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
+        self.slots.len() == 0 && self.pending.is_empty()
+    }
+
+    /// Whether the trees hold no anchor (pending ones aside).
+    fn trees_empty(&self) -> bool {
         self.slots.len() == 0
+    }
+
+    fn pending_index(&self, id: AnchorId) -> Option<usize> {
+        self.pending.iter().position(|p| p.id == id)
+    }
+
+    /// Put the oldest pending anchor into its tree.
+    fn settle_oldest(&mut self) {
+        let p = self.pending.remove(0);
+        let bias = bias_of(p.right);
+        self.create_in_tree(p.id, p.pos as usize, bias, p.birth);
     }
 
     #[inline]
@@ -475,18 +508,27 @@ impl Anchors {
     /// Where ID is, None for an unknown id.
     #[must_use]
     pub fn resolve(&self, id: AnchorId) -> Option<usize> {
+        if let Some(i) = self.pending_index(id) {
+            return usize::try_from(self.pending[i].pos).ok();
+        }
         self.resolve_entry(self.slot(id)?)
     }
 
     /// ID's insertion type.
     #[must_use]
     pub fn bias(&self, id: AnchorId) -> Option<Bias> {
+        if let Some(i) = self.pending_index(id) {
+            return Some(bias_of(self.pending[i].right));
+        }
         Some(bias_of(self.e(self.slot(id)?).right))
     }
 
     /// When ID was made relative to the others: GNU's marker chain order.
     #[must_use]
     pub fn birth(&self, id: AnchorId) -> Option<u64> {
+        if let Some(i) = self.pending_index(id) {
+            return Some(self.pending[i].birth);
+        }
         Some(self.e(self.slot(id)?).birth)
     }
 
@@ -517,8 +559,26 @@ impl Anchors {
 
     /// Make ID at POS, or move it there when it exists.
     pub fn create(&mut self, id: AnchorId, pos: usize, bias: Bias) {
+        if let Some(i) = self.pending_index(id) {
+            (self.pending[i].pos, self.pending[i].right) = (narrow(pos), bias == Bias::Right);
+            return;
+        }
+        if let Some(old) = self.slot(id) {
+            self.move_slot(old, pos, bias);
+            return;
+        }
+        if self.pending.len() == PENDING_MAX {
+            self.settle_oldest();
+        }
+        self.pending.push(Pending { id, pos: narrow(pos), right: bias == Bias::Right, birth: self.born });
+        self.born += 1;
+    }
+
+    /// Put ID, known to neither the trees nor the pending set, at POS in
+    /// its tree with BIRTH.
+    fn create_in_tree(&mut self, id: AnchorId, pos: usize, bias: Bias, birth: u64) {
         let mut created = NIL;
-        let entry = Self::fresh_entry(id, pos, bias, self.born);
+        let entry = Self::fresh_entry(id, pos, bias, birth);
         let existing = self.slots.insert_or_get(id, || {
             let slot = if self.free == NIL {
                 self.arena.push(entry);
@@ -532,16 +592,15 @@ impl Anchors {
             created = slot;
             slot
         });
-        if let Some(old) = existing {
-            self.move_slot(old, pos, bias);
-            return;
-        }
-        self.born += 1;
+        debug_assert!(existing.is_none(), "create_in_tree: {id:?} already in a tree");
         self.place_at(created, narrow(pos), usize::from(bias == Bias::Right));
     }
 
     /// Drop ID and return its last byte position; None when it is unknown.
     pub fn remove_with_pos(&mut self, id: AnchorId) -> Option<usize> {
+        if let Some(i) = self.pending_index(id) {
+            return usize::try_from(self.pending.remove(i).pos).ok();
+        }
         let slot = self.slots.remove(&id)?;
         let pos = self.detach(slot);
         let free = self.free;
@@ -558,6 +617,10 @@ impl Anchors {
 
     /// Move ID to POS with BIAS; false when it is unknown.
     pub fn set(&mut self, id: AnchorId, pos: usize, bias: Bias) -> bool {
+        if let Some(i) = self.pending_index(id) {
+            (self.pending[i].pos, self.pending[i].right) = (narrow(pos), bias == Bias::Right);
+            return true;
+        }
         let Some(slot) = self.slot(id) else {
             return false;
         };
@@ -572,6 +635,14 @@ impl Anchors {
             return;
         }
         let pos = narrow(pos);
+        for p in &mut self.pending {
+            if p.pos > pos || (p.pos == pos && (before_markers || p.right)) {
+                p.pos = p.pos.wrapping_add(narrow(len));
+            }
+        }
+        if self.trees_empty() {
+            return;
+        }
         let left = if before_markers {
             pos
         } else {
@@ -587,6 +658,16 @@ impl Anchors {
             return;
         }
         let (a, b) = (narrow(a), narrow(b));
+        for p in &mut self.pending {
+            if p.pos > b {
+                p.pos -= b - a;
+            } else if p.pos > a {
+                p.pos = a;
+            }
+        }
+        if self.trees_empty() {
+            return;
+        }
         for tree in 0..2 {
             let tagged = self.has_tags[tree];
             let (lo, rest) = self.split(self.roots[tree], a + 1, tagged);
@@ -617,6 +698,12 @@ impl Anchors {
     pub fn delete_spans(&mut self, spans: &[std::ops::Range<usize>]) {
         let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return };
         if self.is_empty() {
+            return;
+        }
+        for p in &mut self.pending {
+            p.pos = SpanMap { spans, next: 0, gone: 0 }.at(p.pos);
+        }
+        if self.trees_empty() {
             return;
         }
         let (a, b) = (narrow(first.start), narrow(last.end));
@@ -655,7 +742,8 @@ impl Anchors {
             return false;
         }
         let range = (narrow(a), narrow(b));
-        self.roots.iter().any(|&root| self.has_in_range(root, KEEP, range))
+        self.pending.iter().any(|p| p.pos >= range.0 && p.pos <= range.1)
+            || self.roots.iter().any(|&root| self.has_in_range(root, KEEP, range))
     }
 
     /// The anchors at positions A..=B, ordered by position, left-biased
@@ -685,6 +773,12 @@ impl Anchors {
                 out.push((id, pos, bias_of(!take_left)));
             }
         }
+        if self.pending.iter().any(|p| p.pos >= range.0 && p.pos <= range.1) {
+            for p in self.pending.iter().filter(|p| p.pos >= range.0 && p.pos <= range.1) {
+                out.push((p.id, p.pos as usize, bias_of(p.right)));
+            }
+            out.sort_by_key(|&(_, pos, bias)| (pos, bias));
+        }
         out
     }
 
@@ -712,6 +806,9 @@ impl Anchors {
                     t = e.r;
                 }
             }
+        }
+        for p in self.pending.iter().filter(|p| p.pos > key) {
+            best = Some(best.map_or(p.pos, |b| b.min(p.pos)));
         }
         best.map(|p| p as usize)
     }
@@ -744,6 +841,9 @@ impl Anchors {
                 }
             }
         }
+        for p in self.pending.iter().filter(|p| p.pos < key) {
+            best = Some(best.map_or(p.pos, |b| b.max(p.pos)));
+        }
         best.map(|p| p as usize)
     }
 
@@ -754,12 +854,15 @@ impl Anchors {
         for root in self.roots {
             self.collect(root, KEEP, (0, u32::MAX), &mut found);
         }
-        found.into_iter().map(|(_, pos)| pos as usize).collect()
+        found.into_iter().map(|(_, pos)| pos as usize).chain(self.pending.iter().map(|p| p.pos as usize)).collect()
     }
 
     /// Moves every anchor to F of its position; F keeps their order, so
     /// the trees keep their shape: O(m).
     pub fn remap(&mut self, f: &impl Fn(usize) -> usize) {
+        for p in &mut self.pending {
+            p.pos = narrow(f(p.pos as usize));
+        }
         let mut todo: Vec<u32> = self.roots.into_iter().filter(|&t| t != NIL).collect();
         while let Some(t) = todo.pop() {
             let Entry { l, r, pos, .. } = self.push_entry(t);
