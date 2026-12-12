@@ -18,6 +18,35 @@ pub(crate) const RECURSION_LIMIT: i64 = 1000;
 /// The languages loaded this session, by symbol name (GNU caches them for
 /// the session, never closing a grammar).
 static LANGUAGES: std::sync::Mutex<Vec<(String, native::Language, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+/// A grammar search that found nothing (`ts_load`): its inputs, the
+/// directories it searched as they were (modification times), and the
+/// loader's messages. The same search again, its directories unchanged,
+/// finds nothing again: no library can have appeared in a directory whose
+/// listing did not change. Each search opens some forty candidates, a
+/// millisecond on macOS; modes ask hundreds of times when a file is visited.
+type Miss = ((String, Vec<Vec<u8>>, Vec<Vec<u8>>, Vec<u8>), Vec<Option<std::time::SystemTime>>, Vec<String>);
+static MISSES: std::sync::Mutex<Vec<Miss>> = std::sync::Mutex::new(Vec::new());
+
+/// The directories a search of STEMS, then of BASE on the system's search
+/// path, looks in, as their modification times: each stem's directory,
+/// the working directory, and the dynamic loader's paths.
+fn search_stamps(stems: &[Vec<u8>]) -> Vec<Option<std::time::SystemTime>> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut dirs: Vec<std::path::PathBuf> = stems.iter()
+        .filter_map(|stem| std::path::Path::new(std::ffi::OsStr::from_bytes(stem)).parent().map(std::path::Path::to_path_buf))
+        .collect();
+    dirs.push(std::path::PathBuf::from("."));
+    for name in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"] {
+        if let Some(paths) = std::env::var_os(name) {
+            dirs.extend(std::env::split_paths(&paths));
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::Path::new(&home).join("lib"));
+    }
+    dirs.extend(["/usr/local/lib", "/usr/lib", "/lib", "/usr/lib64"].map(std::path::PathBuf::from));
+    dirs.iter().map(|dir| std::fs::metadata(dir).and_then(|m| m.modified()).ok()).collect()
+}
 
 fn fixnum(n: i64) -> Value {
     Value::integer(n).expect("fixnum")
@@ -305,6 +334,16 @@ impl Leaf<'_> {
         stems.push(self.ts_user_stem(&base)?);
         let suffixes = self.ts_value("dynamic-library-suffixes")?;
         let suffixes: Vec<Vec<u8>> = self.ts_list_values(suffixes).into_iter().filter_map(|s| self.string_bytes(s).ok()).collect();
+        let key = (name.clone(), stems.clone(), suffixes.clone(), base.clone());
+        let stamps = search_stamps(&stems);
+        let missed = MISSES.lock().unwrap().iter().find(|(k, s, _)| *k == key && *s == stamps).map(|(_, _, errors)| errors.clone());
+        if let Some(errors) = missed {
+            let mut data = vec![self.intern("not-found")];
+            for message in errors {
+                data.push(self.make_string(message.into_bytes(), false));
+            }
+            return Ok(Err(self.ts_list(&data)));
+        }
         let mut errors = Vec::new();
         let mut opened = native::open_first(&stems, &suffixes, &mut errors);
         // VM2-TREESIT-BUNDLED: after the user's directories, before the
@@ -324,6 +363,11 @@ impl Leaf<'_> {
             opened = native::open_first(std::slice::from_ref(&base), &suffixes, &mut errors);
         }
         let Some((handle, library)) = opened else {
+            {
+                let mut misses = MISSES.lock().unwrap();
+                misses.retain(|(k, ..)| *k != key);
+                misses.push((key, stamps, errors.clone()));
+            }
             let mut data = vec![self.intern("not-found")];
             for message in errors {
                 data.push(self.make_string(message.into_bytes(), false));

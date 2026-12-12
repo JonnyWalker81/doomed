@@ -57,13 +57,13 @@ def project(emacs):
 class Doom:
     """A Doom session in a pty, with Lisp state read back through files."""
 
-    def __init__(self, emacs, files, extra_env=None, startup=200.0):
+    def __init__(self, emacs, files, extra_env=None, startup=200.0, size=(120, 36)):
         doom_tty.prepare()
         env = doom_tty.environment(emacs)
         env.update(extra_env or {})
         argv = doom_tty.argv(emacs, files)
         self.emacs, self.queries = emacs, 0
-        self.s = t.Session(shutil.which(argv[0]), argv[1:], cols=120, rows=36, env=env)
+        self.s = t.Session(shutil.which(argv[0]), argv[1:], cols=size[0], rows=size[1], env=env)
         self.started = time.monotonic()
         # Settled: doom-finalize has run (`doom-init-time'), after the startup hooks.
         if not self.s.wait_for(lambda sc: os.path.basename(files[0]) in sc.text(), startup):

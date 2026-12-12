@@ -872,7 +872,15 @@ pub(crate) fn load_discarding<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, path: 
 /// compile that triggered it.
 fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compiled: bool, explicit: bool, out: Out<'_>) -> Result<()> {
     let (named, path) = m.leaf(path, Vm::admitted_load)?;
-    let (artifact, source) = m.leaf((path.as_path(), compiled), Vm::load_input)?;
+    let began = crate::load_profile::begin();
+    let input = crate::load_profile::timed(crate::load_profile::Phase::Read, || m.leaf((path.as_path(), compiled), Vm::load_input));
+    let (artifact, source) = match input {
+        Ok(input) => input,
+        Err(error) => {
+            crate::load_profile::finished(&path, began, false);
+            return Err(error);
+        }
+    };
     let (values, scope) = m.leaf(named.as_str(), |vm, named| Ok::<_, String>((vm.load_values(named)?, vm.open_detached_scope())))?;
     let result = match &artifact {
         Some(artifact) => load_compiled(m, gc.by_ref(), &named, &path, artifact, &values, out),
@@ -882,6 +890,7 @@ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compil
         vm.close_scope(scope);
         vm.drop_frame(values);
     });
+    crate::load_profile::finished(&path, began, result.is_ok());
     result
 }
 /// Each public variable binds as a `let` does, in pinned GNU's order: Fload's
@@ -955,9 +964,9 @@ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, 
         // safepoint of its own still lets C-g end the load, the forms before it
         // kept.
         m.leaf((), |vm, ()| vm.poll_quit())?;
-        let read = crate::reader::read_next(m, gc.by_ref(), &source[at..], (), |vm, (), read| {
+        let read = crate::load_profile::timed(crate::load_profile::Phase::Read, || crate::reader::read_next(m, gc.by_ref(), &source[at..], (), |vm, (), read| {
             read.map(|read| read.map(|(value, begin, used)| (vm.root_frame(&[value]), begin, used)))
-        });
+        }));
         let Some((form, begin, used)) = read.map_err(|(e, begin)| read_failed(m, step_file, path, source, at + begin, ordinal + 1, e))?
         else {
             break;
@@ -1061,7 +1070,7 @@ fn run_compiled_units<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Pat
             vm.mutator.propagate_next |= entry.is_ok() && vm.loader.propagate != 0;
             entry
         });
-        let evaluated = entry.and_then(|entry| crate::threaded::run_function(m, gc.by_ref(), entry, (entry, out), finished_form));
+        let evaluated = entry.and_then(|entry| crate::load_profile::timed(crate::load_profile::Phase::Run, || crate::threaded::run_function(m, gc.by_ref(), entry, (entry, out), finished_form)));
         match evaluated {
             Ok(()) => m.leaf(step, |vm, step| vm.loader.step_ok(step)),
             Err(e) => {
@@ -1148,7 +1157,7 @@ fn eval_toplevel_form<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, form: TopF
         vm.set_heading(true);
         vm.enter_load_expansion()
     });
-    let expanded = crate::threaded::expand_toplevel(m, gc.by_ref(), form, source);
+    let expanded = crate::load_profile::timed(crate::load_profile::Phase::Expand, || crate::threaded::expand_toplevel(m, gc.by_ref(), form, source));
     m.leaf(mark, |vm, mark| {
         vm.set_heading(false);
         vm.leave_load_expansion(mark);
@@ -1270,7 +1279,7 @@ fn eval_one_form<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, form: TopForm<'
         vm.mutator.file_level_request = true;
         vm.enter_load_expansion()
     });
-    let compiled = crate::threaded::compile_rooted(m, gc.by_ref(), form);
+    let compiled = crate::load_profile::timed(crate::load_profile::Phase::Compile, || crate::threaded::compile_rooted(m, gc.by_ref(), form));
     m.leaf(mark, |vm, mark| {
         vm.leave_load_expansion(mark);
         vm.mutator.seed_file_specials = false;
@@ -1281,7 +1290,7 @@ fn eval_one_form<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, form: TopForm<'
         Err(error) => return Err(m.leaf(error, Vm::eager_expansion_failure)),
     };
     m.leaf((), |vm, ()| vm.mutator.propagate_next |= vm.loader.propagate != 0);
-    crate::threaded::run_function(m, gc, function, (function, out), finished_form)
+    crate::load_profile::timed(crate::load_profile::Phase::Run, || crate::threaded::run_function(m, gc, function, (function, out), finished_form))
 }
 /// `load-with-code-conversion`'s `read-symbol-shorthands` for SOURCE (mule.el),
 /// stored at OUT: what `hack-read-symbol-shorthands-function` finds with the

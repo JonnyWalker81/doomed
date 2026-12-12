@@ -52,6 +52,9 @@ const BUILD_ENV: &str = "ROMACS_WORLD_BUILD";
 /// Set in a builder: the descriptor of the world's lock, which its
 /// launcher took and handed on as the builder's standard input.
 const LOCK_ENV: &str = "ROMACS_WORLD_LOCK_FD";
+/// A recipe line that starts so builds unpinned, in the directory that
+/// follows (`start_builder`).
+pub const UNPINNED: &str = "builder unpinned in ";
 /// How long a launch waits for a builder before it boots from source and
 /// counts the build as failed.
 const BUILD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
@@ -1091,14 +1094,19 @@ impl World {
         let pinned = self.pinned_dir()?;
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         let log = host::open_store_file(self.file(".log"), host::StoreOpen::Write { create: true, truncate: true })?;
-        let mut env = pinned_env(&host::env_snapshot(), &pinned);
+        // A recipe that names `UNPINNED` builds in the launcher's whole
+        // environment, in the directory it names: a session world, whose
+        // recipe keys that environment itself (neomacs's init world).
+        let unpinned = self.recipe.iter().find_map(|line| line.strip_prefix(UNPINNED)).map(PathBuf::from);
+        let mut env = if unpinned.is_some() { host::env_snapshot() } else { pinned_env(&host::env_snapshot(), &pinned) };
+        let cwd = unpinned.unwrap_or_else(|| pinned.join("cwd"));
         env.push((BUILD_ENV.into(), self.store.clone().into_os_string()));
         env.push((LOCK_ENV.into(), "0".into()));
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         let mut command = host::command(host::current_exe()?)?;
         // The builder holds the lock this process took, on its descriptor 0;
         // this one's copy closes once the builder runs.
-        command.args(args).env_clear().envs(env).current_dir(pinned.join("cwd"))
+        command.args(args).env_clear().envs(env).current_dir(cwd)
             // HOST(acquisition): duplicates the log descriptor for the child's output
             // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
             .stdin(lock).stdout(log.try_clone()?).stderr(log).process_group(0);
@@ -1198,6 +1206,45 @@ impl World {
         let seed = self.key[..4].try_into().expect("4 bytes");
         host::enter_build(host::Pinned { clock: host::clock(), pid: 4242, seed });
         Ok(())
+    }
+
+    /// A session world's builder, once it holds the lock: as
+    /// `begin_build`, but recording as a compile process does
+    /// (`host::Mode::Record`): the facts it reads are keyed, its effects
+    /// happen, and nothing is pinned or noted. What it captures is the
+    /// state its recipe leaves, which the launch re-establishes for its own
+    /// process (neomacs's init world).
+    pub fn begin_recorded_build(&self) -> std::io::Result<()> {
+        self.begin_build()?;
+        let _ = host::leave_build();
+        host::enter_record();
+        Ok(())
+    }
+
+    /// A session world builder's end: publish VM with the records its
+    /// recipe read (`begin_recorded_build`). A VM not at rest is recorded
+    /// as not captured, so launches use no image until a record changes.
+    /// KEEP picks the records a launch asks again: a recipe that keys
+    /// the environment itself drops the environment's.
+    pub fn finish_recorded_build<T: super::safe::SnapshotSafe + super::safe::Schema>(&self, vm: Vm, carry: T, keep: impl Fn(&Json) -> bool)
+        -> Result<usize, String> {
+        let records: Vec<Json> = host::leave_record().into_iter().filter(|r| keep(r)).collect();
+        let trace = json!({"records": records, "uncaptured": []});
+        match self.publish_world(vm, carry, &trace, json!({})) {
+            Ok(len) => {
+                // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+                let _ = host::remove_file(self.file(".failed"));
+                Ok(len)
+            }
+            Err(error) if error.starts_with("no world captured") => {
+                let _ = self.record_uncaptured(&trace, json!([{"kind": "capture", "error": error}]));
+                Err(error)
+            }
+            Err(error) => {
+                let _ = self.record_failure("transient", &error);
+                Err(error)
+            }
+        }
     }
 
     /// The manifest of a build that read TRACE, with LIVE_ENTRIES and EVENTS.

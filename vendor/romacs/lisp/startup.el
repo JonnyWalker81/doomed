@@ -767,6 +767,15 @@ It is the default value of the variable `top-level'."
     (let ((old-face-font-rescale-alist face-font-rescale-alist))
       (unwind-protect
 	  (command-line)
+        (startup--after-command-line old-face-font-rescale-alist)))
+
+    (startup--subprocess-terminal-environment)))
+
+(defun startup--after-command-line (old-face-font-rescale-alist)
+  "What `normal-top-level' does once `command-line' returns or exits.
+OLD-FACE-FONT-RESCALE-ALIST is `face-font-rescale-alist' as it was
+before `command-line'.  A session restored from an image of the state
+the init file left (neomacs's init world) takes these steps itself."
 
         (when (featurep 'native-compile)
           (startup--update-eln-cache))
@@ -840,8 +849,10 @@ It is the default value of the variable `top-level'."
 	(if (fboundp 'font-menu-add-default)
 	    (font-menu-add-default))
 	(unless inhibit-startup-hooks
-	  (run-hooks 'window-setup-hook))))
+	  (run-hooks 'window-setup-hook)))
 
+(defun startup--subprocess-terminal-environment ()
+  "Leave subprocesses a dumb terminal and no DISPLAY, as `normal-top-level' ends."
     ;; Subprocesses of Emacs do not have direct access to the terminal, so
     ;; unless told otherwise they should only assume a dumb terminal.
     ;; We are careful to do it late (after term-setup-hook), although the
@@ -863,7 +874,7 @@ It is the default value of the variable `top-level'."
                                 nil)))
             (setq env (cdr env)))))
       (when display
-        (setq process-environment (delete display process-environment))))))
+        (setq process-environment (delete display process-environment)))))
 
 ;; Precompute the keyboard equivalents in the menu bar items.
 ;; Command-line options supported by tty's:
@@ -1696,6 +1707,14 @@ please check its value")
 		 (eq face-ignored-fonts old-face-ignored-fonts))
       (clear-face-cache)))
 
+  (startup--command-line-after-init)))
+
+(defun startup--command-line-after-init ()
+  "The rest of `command-line' once the init file is loaded.
+From `after-init-hook' on: the terminal's initialization, the remaining
+arguments (`command-line-1'), the daemon.  A session restored from an
+image of the state the init file left (neomacs's init world) takes these
+steps itself."
   (setq after-init-time (current-time))
   ;; Display any accumulated warnings after all functions in
   ;; `after-init-hook' like `desktop-read' have finalized possible
@@ -1789,7 +1808,7 @@ Consider using a subdirectory instead, e.g.: %s"
   (if (and (boundp 'x-session-previous-id)
            (stringp x-session-previous-id))
       (with-no-warnings
-	(emacs-session-restore x-session-previous-id)))))
+	(emacs-session-restore x-session-previous-id))))
 
 (defun x-apply-session-resources ()
   "Apply X resources which specify initial values for Emacs variables.

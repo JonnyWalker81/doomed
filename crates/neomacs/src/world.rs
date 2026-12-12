@@ -81,7 +81,7 @@ fn open(store: Option<PathBuf>, lisp: &Path, load_path: &[PathBuf]) -> Option<Wo
 
 /// `$NEOMACS_WORLD_STORE`, else `$XDG_CACHE_HOME/neomacs/worlds`, else
 /// `~/.cache/neomacs/worlds`: absolute paths only.
-fn default_store() -> Option<PathBuf> {
+pub(crate) fn default_store() -> Option<PathBuf> {
     let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
     absolute("NEOMACS_WORLD_STORE")
         .or_else(|| absolute("XDG_CACHE_HOME").map(|c| c.join("neomacs/worlds")))

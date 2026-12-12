@@ -19,6 +19,7 @@
 #[cfg(test)] mod rest_tests;
 #[cfg(test)] #[path = "window_tests.rs"] mod window_tests;
 mod repr;
+mod load_profile;
 mod ir;
 mod compile;
 mod symbols;

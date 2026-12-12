@@ -1,0 +1,375 @@
+diff --color -ruN a/crates/romacs-vm/src/lib.rs b/crates/romacs-vm/src/lib.rs
+--- a/crates/romacs-vm/src/lib.rs	2026-12-11 21:35:14
++++ b/crates/romacs-vm/src/lib.rs	2026-12-11 21:35:14
+@@ -19,6 +19,7 @@
+ #[cfg(test)] mod rest_tests;
+ #[cfg(test)] #[path = "window_tests.rs"] mod window_tests;
+ mod repr;
++mod load_profile;
+ mod ir;
+ mod compile;
+ mod symbols;
+diff --color -ruN a/crates/romacs-vm/src/load_profile.rs b/crates/romacs-vm/src/load_profile.rs
+--- a/crates/romacs-vm/src/load_profile.rs	1969-12-31 16:00:00
++++ b/crates/romacs-vm/src/load_profile.rs	2026-12-11 21:35:14
+@@ -0,0 +1,69 @@
++//! Where a load's time goes, with `NEOMACS_LOAD_PROFILE=FILE`: each
++//! loaded file's start and inclusive time, and the time spent reading
++//! files and forms, expanding top-level forms, compiling them and running
++//! them, each exclusive of the loads nested inside. A line of JSON per
++//! file as it finishes, and the phase totals after each outermost load.
++//! Off (one thread-local read per phase) without the variable.
++use std::cell::RefCell;
++use std::io::Write;
++use std::time::Instant;
++
++#[derive(Clone, Copy)]
++pub(crate) enum Phase { Read = 1, Expand = 2, Compile = 3, Run = 4 }
++const NAMES: [&str; 5] = ["other", "read", "expand", "compile", "run"];
++
++struct Profile {
++    out: std::io::BufWriter<std::fs::File>,
++    /// The phases entered, innermost last; the time since `since` is the innermost's.
++    stack: Vec<usize>,
++    since: Instant,
++    totals: [f64; 5],
++    files: usize,
++    depth: usize,
++}
++
++thread_local! {
++    static PROFILE: RefCell<Option<Profile>> = RefCell::new(
++        std::env::var_os("NEOMACS_LOAD_PROFILE").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok())
++            .map(|file| Profile { out: std::io::BufWriter::new(file), stack: vec![0], since: Instant::now(), totals: [0.0; 5], files: 0, depth: 0 }));
++}
++
++fn charge(p: &mut Profile) {
++    let now = Instant::now();
++    let top = *p.stack.last().unwrap_or(&0);
++    p.totals[top] += (now - p.since).as_secs_f64();
++    p.since = now;
++}
++
++/// F's time is PHASE's, less what a nested phase takes.
++pub(crate) fn timed<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
++    let on = PROFILE.with_borrow_mut(|p| p.as_mut().map(|p| { charge(p); p.stack.push(phase as usize); }).is_some());
++    let out = f();
++    if on {
++        PROFILE.with_borrow_mut(|p| if let Some(p) = p { charge(p); p.stack.pop(); });
++    }
++    out
++}
++
++/// A load of PATH begins: the token its `finished` takes.
++pub(crate) fn begin() -> Option<Instant> {
++    PROFILE.with_borrow_mut(|p| p.as_mut().map(|p| { p.depth += 1; Instant::now() }))
++}
++
++pub(crate) fn finished(path: &std::path::Path, began: Option<Instant>, ok: bool) {
++    let Some(began) = began else { return };
++    PROFILE.with_borrow_mut(|p| {
++        let Some(p) = p else { return };
++        p.depth -= 1;
++        p.files += 1;
++        let epoch = |t: Instant| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) - t.elapsed().as_secs_f64();
++        let _ = writeln!(p.out, "{}", serde_json::json!({"file": path.display().to_string(), "start": epoch(began),
++            "ms": began.elapsed().as_secs_f64() * 1e3, "depth": p.depth, "ok": ok}));
++        if p.depth == 0 {
++            charge(p);
++            let totals: serde_json::Map<String, serde_json::Value> = NAMES.iter().zip(p.totals).map(|(n, t)| (n.to_string(), (t * 1e3).into())).collect();
++            let _ = writeln!(p.out, "{}", serde_json::json!({"totals_ms": totals, "files": p.files, "at": epoch(Instant::now())}));
++        }
++        let _ = p.out.flush();
++    });
++}
+diff --color -ruN a/crates/romacs-vm/src/loader.rs b/crates/romacs-vm/src/loader.rs
+--- a/crates/romacs-vm/src/loader.rs	2026-12-11 21:35:14
++++ b/crates/romacs-vm/src/loader.rs	2026-12-11 21:35:14
+@@ -872,7 +872,15 @@
+ /// compile that triggered it.
+ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compiled: bool, explicit: bool, out: Out<'_>) -> Result<()> {
+     let (named, path) = m.leaf(path, Vm::admitted_load)?;
+-    let (artifact, source) = m.leaf((path.as_path(), compiled), Vm::load_input)?;
++    let began = crate::load_profile::begin();
++    let input = crate::load_profile::timed(crate::load_profile::Phase::Read, || m.leaf((path.as_path(), compiled), Vm::load_input));
++    let (artifact, source) = match input {
++        Ok(input) => input,
++        Err(error) => {
++            crate::load_profile::finished(&path, began, false);
++            return Err(error);
++        }
++    };
+     let (values, scope) = m.leaf(named.as_str(), |vm, named| Ok::<_, String>((vm.load_values(named)?, vm.open_detached_scope())))?;
+     let result = match &artifact {
+         Some(artifact) => load_compiled(m, gc.by_ref(), &named, &path, artifact, &values, out),
+@@ -882,6 +890,7 @@
+         vm.close_scope(scope);
+         vm.drop_frame(values);
+     });
++    crate::load_profile::finished(&path, began, result.is_ok());
+     result
+ }
+ /// Each public variable binds as a `let` does, in pinned GNU's order: Fload's
+@@ -955,9 +964,9 @@
+         // safepoint of its own still lets C-g end the load, the forms before it
+         // kept.
+         m.leaf((), |vm, ()| vm.poll_quit())?;
+-        let read = crate::reader::read_next(m, gc.by_ref(), &source[at..], (), |vm, (), read| {
++        let read = crate::load_profile::timed(crate::load_profile::Phase::Read, || crate::reader::read_next(m, gc.by_ref(), &source[at..], (), |vm, (), read| {
+             read.map(|read| read.map(|(value, begin, used)| (vm.root_frame(&[value]), begin, used)))
+-        });
++        }));
+         let Some((form, begin, used)) = read.map_err(|(e, begin)| read_failed(m, step_file, path, source, at + begin, ordinal + 1, e))?
+         else {
+             break;
+@@ -1061,7 +1070,7 @@
+             vm.mutator.propagate_next |= entry.is_ok() && vm.loader.propagate != 0;
+             entry
+         });
+-        let evaluated = entry.and_then(|entry| crate::threaded::run_function(m, gc.by_ref(), entry, (entry, out), finished_form));
++        let evaluated = entry.and_then(|entry| crate::load_profile::timed(crate::load_profile::Phase::Run, || crate::threaded::run_function(m, gc.by_ref(), entry, (entry, out), finished_form)));
+         match evaluated {
+             Ok(()) => m.leaf(step, |vm, step| vm.loader.step_ok(step)),
+             Err(e) => {
+@@ -1148,7 +1157,7 @@
+         vm.set_heading(true);
+         vm.enter_load_expansion()
+     });
+-    let expanded = crate::threaded::expand_toplevel(m, gc.by_ref(), form, source);
++    let expanded = crate::load_profile::timed(crate::load_profile::Phase::Expand, || crate::threaded::expand_toplevel(m, gc.by_ref(), form, source));
+     m.leaf(mark, |vm, mark| {
+         vm.set_heading(false);
+         vm.leave_load_expansion(mark);
+@@ -1270,7 +1279,7 @@
+         vm.mutator.file_level_request = true;
+         vm.enter_load_expansion()
+     });
+-    let compiled = crate::threaded::compile_rooted(m, gc.by_ref(), form);
++    let compiled = crate::load_profile::timed(crate::load_profile::Phase::Compile, || crate::threaded::compile_rooted(m, gc.by_ref(), form));
+     m.leaf(mark, |vm, mark| {
+         vm.leave_load_expansion(mark);
+         vm.mutator.seed_file_specials = false;
+@@ -1281,7 +1290,7 @@
+         Err(error) => return Err(m.leaf(error, Vm::eager_expansion_failure)),
+     };
+     m.leaf((), |vm, ()| vm.mutator.propagate_next |= vm.loader.propagate != 0);
+-    crate::threaded::run_function(m, gc, function, (function, out), finished_form)
++    crate::load_profile::timed(crate::load_profile::Phase::Run, || crate::threaded::run_function(m, gc, function, (function, out), finished_form))
+ }
+ /// `load-with-code-conversion`'s `read-symbol-shorthands` for SOURCE (mule.el),
+ /// stored at OUT: what `hack-read-symbol-shorthands-function` finds with the
+diff --color -ruN a/crates/romacs-vm/src/prim/leaf/treesit.rs b/crates/romacs-vm/src/prim/leaf/treesit.rs
+--- a/crates/romacs-vm/src/prim/leaf/treesit.rs	2026-12-11 21:35:14
++++ b/crates/romacs-vm/src/prim/leaf/treesit.rs	2026-12-11 21:35:14
+@@ -18,7 +18,36 @@
+ /// The languages loaded this session, by symbol name (GNU caches them for
+ /// the session, never closing a grammar).
+ static LANGUAGES: std::sync::Mutex<Vec<(String, native::Language, Option<String>)>> = std::sync::Mutex::new(Vec::new());
++/// A grammar search that found nothing (`ts_load`): its inputs, the
++/// directories it searched as they were (modification times), and the
++/// loader's messages. The same search again, its directories unchanged,
++/// finds nothing again: no library can have appeared in a directory whose
++/// listing did not change. Each search opens some forty candidates, a
++/// millisecond on macOS; modes ask hundreds of times when a file is visited.
++type Miss = ((String, Vec<Vec<u8>>, Vec<Vec<u8>>, Vec<u8>), Vec<Option<std::time::SystemTime>>, Vec<String>);
++static MISSES: std::sync::Mutex<Vec<Miss>> = std::sync::Mutex::new(Vec::new());
+ 
++/// The directories a search of STEMS, then of BASE on the system's search
++/// path, looks in, as their modification times: each stem's directory,
++/// the working directory, and the dynamic loader's paths.
++fn search_stamps(stems: &[Vec<u8>]) -> Vec<Option<std::time::SystemTime>> {
++    use std::os::unix::ffi::OsStrExt;
++    let mut dirs: Vec<std::path::PathBuf> = stems.iter()
++        .filter_map(|stem| std::path::Path::new(std::ffi::OsStr::from_bytes(stem)).parent().map(std::path::Path::to_path_buf))
++        .collect();
++    dirs.push(std::path::PathBuf::from("."));
++    for name in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"] {
++        if let Some(paths) = std::env::var_os(name) {
++            dirs.extend(std::env::split_paths(&paths));
++        }
++    }
++    if let Some(home) = std::env::var_os("HOME") {
++        dirs.push(std::path::Path::new(&home).join("lib"));
++    }
++    dirs.extend(["/usr/local/lib", "/usr/lib", "/lib", "/usr/lib64"].map(std::path::PathBuf::from));
++    dirs.iter().map(|dir| std::fs::metadata(dir).and_then(|m| m.modified()).ok()).collect()
++}
++
+ fn fixnum(n: i64) -> Value {
+     Value::integer(n).expect("fixnum")
+ }
+@@ -305,6 +334,16 @@
+         stems.push(self.ts_user_stem(&base)?);
+         let suffixes = self.ts_value("dynamic-library-suffixes")?;
+         let suffixes: Vec<Vec<u8>> = self.ts_list_values(suffixes).into_iter().filter_map(|s| self.string_bytes(s).ok()).collect();
++        let key = (name.clone(), stems.clone(), suffixes.clone(), base.clone());
++        let stamps = search_stamps(&stems);
++        let missed = MISSES.lock().unwrap().iter().find(|(k, s, _)| *k == key && *s == stamps).map(|(_, _, errors)| errors.clone());
++        if let Some(errors) = missed {
++            let mut data = vec![self.intern("not-found")];
++            for message in errors {
++                data.push(self.make_string(message.into_bytes(), false));
++            }
++            return Ok(Err(self.ts_list(&data)));
++        }
+         let mut errors = Vec::new();
+         let mut opened = native::open_first(&stems, &suffixes, &mut errors);
+         // VM2-TREESIT-BUNDLED: after the user's directories, before the
+@@ -324,6 +363,11 @@
+             opened = native::open_first(std::slice::from_ref(&base), &suffixes, &mut errors);
+         }
+         let Some((handle, library)) = opened else {
++            {
++                let mut misses = MISSES.lock().unwrap();
++                misses.retain(|(k, ..)| *k != key);
++                misses.push((key, stamps, errors.clone()));
++            }
+             let mut data = vec![self.intern("not-found")];
+             for message in errors {
+                 data.push(self.make_string(message.into_bytes(), false));
+diff --color -ruN a/crates/romacs-vm/src/world/store.rs b/crates/romacs-vm/src/world/store.rs
+--- a/crates/romacs-vm/src/world/store.rs	2026-12-11 21:35:14
++++ b/crates/romacs-vm/src/world/store.rs	2026-12-11 21:35:14
+@@ -52,6 +52,9 @@
+ /// Set in a builder: the descriptor of the world's lock, which its
+ /// launcher took and handed on as the builder's standard input.
+ const LOCK_ENV: &str = "ROMACS_WORLD_LOCK_FD";
++/// A recipe line that starts so builds unpinned, in the directory that
++/// follows (`start_builder`).
++pub const UNPINNED: &str = "builder unpinned in ";
+ /// How long a launch waits for a builder before it boots from source and
+ /// counts the build as failed.
+ const BUILD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+@@ -1091,14 +1094,19 @@
+         let pinned = self.pinned_dir()?;
+         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+         let log = host::open_store_file(self.file(".log"), host::StoreOpen::Write { create: true, truncate: true })?;
+-        let mut env = pinned_env(&host::env_snapshot(), &pinned);
++        // A recipe that names `UNPINNED` builds in the launcher's whole
++        // environment, in the directory it names: a session world, whose
++        // recipe keys that environment itself (neomacs's init world).
++        let unpinned = self.recipe.iter().find_map(|line| line.strip_prefix(UNPINNED)).map(PathBuf::from);
++        let mut env = if unpinned.is_some() { host::env_snapshot() } else { pinned_env(&host::env_snapshot(), &pinned) };
++        let cwd = unpinned.unwrap_or_else(|| pinned.join("cwd"));
+         env.push((BUILD_ENV.into(), self.store.clone().into_os_string()));
+         env.push((LOCK_ENV.into(), "0".into()));
+         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+         let mut command = host::command(host::current_exe()?)?;
+         // The builder holds the lock this process took, on its descriptor 0;
+         // this one's copy closes once the builder runs.
+-        command.args(args).env_clear().envs(env).current_dir(pinned.join("cwd"))
++        command.args(args).env_clear().envs(env).current_dir(cwd)
+             // HOST(acquisition): duplicates the log descriptor for the child's output
+             // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+             .stdin(lock).stdout(log.try_clone()?).stderr(log).process_group(0);
+@@ -1198,6 +1206,45 @@
+         let seed = self.key[..4].try_into().expect("4 bytes");
+         host::enter_build(host::Pinned { clock: host::clock(), pid: 4242, seed });
+         Ok(())
++    }
++
++    /// A session world's builder, once it holds the lock: as
++    /// `begin_build`, but recording as a compile process does
++    /// (`host::Mode::Record`): the facts it reads are keyed, its effects
++    /// happen, and nothing is pinned or noted. What it captures is the
++    /// state its recipe leaves, which the launch re-establishes for its own
++    /// process (neomacs's init world).
++    pub fn begin_recorded_build(&self) -> std::io::Result<()> {
++        self.begin_build()?;
++        let _ = host::leave_build();
++        host::enter_record();
++        Ok(())
++    }
++
++    /// A session world builder's end: publish VM with the records its
++    /// recipe read (`begin_recorded_build`). A VM not at rest is recorded
++    /// as not captured, so launches use no image until a record changes.
++    /// KEEP picks the records a launch asks again: a recipe that keys
++    /// the environment itself drops the environment's.
++    pub fn finish_recorded_build<T: super::safe::SnapshotSafe + super::safe::Schema>(&self, vm: Vm, carry: T, keep: impl Fn(&Json) -> bool)
++        -> Result<usize, String> {
++        let records: Vec<Json> = host::leave_record().into_iter().filter(|r| keep(r)).collect();
++        let trace = json!({"records": records, "uncaptured": []});
++        match self.publish_world(vm, carry, &trace, json!({})) {
++            Ok(len) => {
++                // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
++                let _ = host::remove_file(self.file(".failed"));
++                Ok(len)
++            }
++            Err(error) if error.starts_with("no world captured") => {
++                let _ = self.record_uncaptured(&trace, json!([{"kind": "capture", "error": error}]));
++                Err(error)
++            }
++            Err(error) => {
++                let _ = self.record_failure("transient", &error);
++                Err(error)
++            }
++        }
+     }
+ 
+     /// The manifest of a build that read TRACE, with LIVE_ENTRIES and EVENTS.
+diff --color -ruN a/lisp/startup.el b/lisp/startup.el
+--- a/lisp/startup.el	2026-12-11 21:35:14
++++ b/lisp/startup.el	2026-12-11 21:35:14
+@@ -767,7 +767,16 @@
+     (let ((old-face-font-rescale-alist face-font-rescale-alist))
+       (unwind-protect
+ 	  (command-line)
++        (startup--after-command-line old-face-font-rescale-alist)))
+ 
++    (startup--subprocess-terminal-environment)))
++
++(defun startup--after-command-line (old-face-font-rescale-alist)
++  "What `normal-top-level' does once `command-line' returns or exits.
++OLD-FACE-FONT-RESCALE-ALIST is `face-font-rescale-alist' as it was
++before `command-line'.  A session restored from an image of the state
++the init file left (neomacs's init world) takes these steps itself."
++
+         (when (featurep 'native-compile)
+           (startup--update-eln-cache))
+ 
+@@ -840,8 +849,10 @@
+ 	(if (fboundp 'font-menu-add-default)
+ 	    (font-menu-add-default))
+ 	(unless inhibit-startup-hooks
+-	  (run-hooks 'window-setup-hook))))
++	  (run-hooks 'window-setup-hook)))
+ 
++(defun startup--subprocess-terminal-environment ()
++  "Leave subprocesses a dumb terminal and no DISPLAY, as `normal-top-level' ends."
+     ;; Subprocesses of Emacs do not have direct access to the terminal, so
+     ;; unless told otherwise they should only assume a dumb terminal.
+     ;; We are careful to do it late (after term-setup-hook), although the
+@@ -863,7 +874,7 @@
+                                 nil)))
+             (setq env (cdr env)))))
+       (when display
+-        (setq process-environment (delete display process-environment))))))
++        (setq process-environment (delete display process-environment)))))
+ 
+ ;; Precompute the keyboard equivalents in the menu bar items.
+ ;; Command-line options supported by tty's:
+@@ -1696,6 +1707,14 @@
+ 		 (eq face-ignored-fonts old-face-ignored-fonts))
+       (clear-face-cache)))
+ 
++  (startup--command-line-after-init)))
++
++(defun startup--command-line-after-init ()
++  "The rest of `command-line' once the init file is loaded.
++From `after-init-hook' on: the terminal's initialization, the remaining
++arguments (`command-line-1'), the daemon.  A session restored from an
++image of the state the init file left (neomacs's init world) takes these
++steps itself."
+   (setq after-init-time (current-time))
+   ;; Display any accumulated warnings after all functions in
+   ;; `after-init-hook' like `desktop-read' have finalized possible
+@@ -1789,7 +1808,7 @@
+   (if (and (boundp 'x-session-previous-id)
+            (stringp x-session-previous-id))
+       (with-no-warnings
+-	(emacs-session-restore x-session-previous-id)))))
++	(emacs-session-restore x-session-previous-id))))
+ 
+ (defun x-apply-session-resources ()
+   "Apply X resources which specify initial values for Emacs variables.

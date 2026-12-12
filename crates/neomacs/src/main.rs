@@ -39,6 +39,13 @@ fn main() -> ExitCode {
                 store = args.next().map(PathBuf::from);
                 continue;
             }
+            // tty/init_world.rs: the init world's builder, which a launch starts.
+            "--init-world-build" => {
+                args.next();
+                let size: Vec<u16> = args.by_ref().take(2).filter_map(|n| n.parse().ok()).collect();
+                let (cols, rows) = (size.first().copied().unwrap_or(80), size.get(1).copied().unwrap_or(24));
+                return tty::build_init_world(store, cols, rows);
+            }
             "--batch" | "-batch" => {
                 args.next();
                 return finish(batch(args.collect(), quick, store));

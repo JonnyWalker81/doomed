@@ -47,10 +47,14 @@ python3 -I "$tools/trim-romacs-workspace.py" "$dst"
 # (tools/doom-batch.py measures it), then world images on macOS (startup
 # from a mapped heap), then the typing path's speed (romacs-perf.patch: the
 # native `thing-at-point-looking-at' scan, regex point bounds, GNU's
-# input_was_pending redisplay rule). A failed apply means upstream moved under it: port
+# input_was_pending redisplay rule), then startup's (romacs-startup.patch:
+# startup.el split where the init file ends so a session can resume there
+# from an image, recorded builds that key a world on what init read, the
+# grammar search's negative cache, and NEOMACS_LOAD_PROFILE's per-file
+# timings). A failed apply means upstream moved under it: port
 # the rejects, then regenerate that patch against the tree the ones before
 # it leave.
-for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch romacs-perf.patch; do
+for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch romacs-perf.patch romacs-startup.patch; do
   [ -s "$tools/$p" ] && patch -s -d "$dst" -p1 --forward < "$tools/$p"
 done
 # GNU libraries romacs dropped that Doom's packages require, copied from
