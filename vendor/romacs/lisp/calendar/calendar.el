@@ -49,6 +49,16 @@ unprefixed names diary sexps and holiday forms read."
   "Days of the week considered weekend days: 0 means Sunday, 1 Monday."
   :type '(repeat integer))
 
+(defcustom calendar-setup nil
+  "The calendar's window setup, as GNU's calendar.el has it: nil, `one-frame',
+`two-frames' or `calendar-only'.  Org's date prompt reads it
+(`org-read-date' binds it around its calendar); the month view here
+always uses a window of the selected frame."
+  :type '(choice (const :tag "Standard Calendar display" nil)
+                 (const :tag "Calendar and diary in separate frame" one-frame)
+                 (const :tag "Calendar and diary in separate frames" two-frames)
+                 (const :tag "Calendar only in separate frame" calendar-only)))
+
 (defcustom calendar-debug-sexp nil
   "Non-nil means a diary sexp or holiday form that fails enters the debugger."
   :type 'boolean)

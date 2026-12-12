@@ -14,10 +14,18 @@
               (lambda (&rest _) (message "doom-sandbox: skipped %s" name) nil)
               '((name . doom-sandbox))))
 
-;; tools/bench/bench.py: no language server.  The config's `+lsp' modules
-;; would start rust-analyzer on the benchmark's .rs file; the Neovim side
-;; is held back the same way.
-(when (getenv "DOOM_TTY_NO_LSP")
+;; No language server unless the run asks for one (DOOM_TTY_LSP, set by
+;; tools/tty-check/dev_check.py, which reaps the servers it starts): the
+;; config's `+lsp' modules would start rust-analyzer on any .rs file
+;; (tools/bench/bench.py's; the Neovim side is held back the same way).
+;; With servers allowed: the user's config-direnv.el holds `lsp' back
+;; while `envrc--running', a variable of an envrc newer than the one
+;; installed (0.12, e4f9fd7, which has no async export), so `lsp' signals
+;; void-variable in every envrc buffer, in GNU as here.  Defined as
+;; "no export running", which is what that envrc always does.
+(when (getenv "DOOM_TTY_LSP")
+  (defvar envrc--running nil))
+(unless (getenv "DOOM_TTY_LSP")
   (dolist (name '(lsp! lsp lsp-deferred))
     (advice-add name :override
                 (lambda (&rest _) (message "doom-sandbox: skipped %s" name) nil)

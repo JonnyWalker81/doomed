@@ -1,0 +1,203 @@
+diff --color -ruN --exclude target a/crates/romacs-vm/src/forwarded.rs b/crates/romacs-vm/src/forwarded.rs
+--- a/crates/romacs-vm/src/forwarded.rs	2026-12-12 08:09:39
++++ b/crates/romacs-vm/src/forwarded.rs	2026-12-12 09:03:28
+@@ -920,9 +920,10 @@
+ ];
+ 
+ /// C_SPECIALS that GNU leaves bound but not special: lread.c:5559 clears
+-/// `declared_special' on `values', so a `let' of it is lexical, and
+-/// keyboard.c:14099 only sets `echo-area-clear-hook'.
+-pub(crate) const NOT_SPECIAL: &[&str] = &["values", "echo-area-clear-hook"];
++/// `declared_special' on `values', so a `let' of it is lexical,
++/// keyboard.c:13959 on `top-level', and keyboard.c:14099 only sets
++/// `echo-area-clear-hook'.
++pub(crate) const NOT_SPECIAL: &[&str] = &["values", "top-level", "echo-area-clear-hook"];
+ 
+ /// The runtime storage GNU keeps in C globals and `buffer_defaults`.
+ #[derive(romacs_snapshot::Snapshot)]
+diff --color -ruN --exclude target a/crates/romacs-vm/src/host_calls.rs b/crates/romacs-vm/src/host_calls.rs
+--- a/crates/romacs-vm/src/host_calls.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/host_calls.rs	2026-12-12 11:39:19
+@@ -223,6 +223,7 @@
+     counted! { "input";
+         fn input_pending(&mut self) -> bool;
+         fn key_pending(&mut self) -> bool;
++        fn take_quit_char(&mut self) -> bool;
+         fn redisplay(&mut self, frame: HostFrame) -> Result<Vec<WindowEnd>, String>;
+         fn next_event(&mut self, timeout: Option<Duration>) -> Result<HostEvent, String>;
+         fn typing_settled(&mut self, outcomes: Vec<crate::KeyOutcome>) -> Vec<crate::KeyOutcome>;
+diff --color -ruN --exclude target a/crates/romacs-vm/src/host_input.rs b/crates/romacs-vm/src/host_input.rs
+--- a/crates/romacs-vm/src/host_input.rs	2026-12-12 08:09:39
++++ b/crates/romacs-vm/src/host_input.rs	2026-12-12 11:39:19
+@@ -93,6 +93,13 @@
+     fn key_pending(&mut self) -> bool {
+         self.input_pending()
+     }
++    /// Take a queued quit character (C-g) out of the input, if one is
++    /// queued: GNU's terminal delivers it as an interrupt (the tty's VINTR,
++    /// keyboard.c handle_interrupt), never as input `throw-on-input'
++    /// throws for. A host that queues no keys answers false.
++    fn take_quit_char(&mut self) -> bool {
++        false
++    }
+     /// Paint `frame`; return the layout's window ends to commit
+     /// (`Vm::display_apply_layout').
+     fn redisplay(&mut self, frame: HostFrame<'_>) -> std::result::Result<Vec<crate::WindowEnd>, String>;
+diff --color -ruN --exclude target a/crates/romacs-vm/src/prim/leaf/display_elements.rs b/crates/romacs-vm/src/prim/leaf/display_elements.rs
+--- a/crates/romacs-vm/src/prim/leaf/display_elements.rs	2026-12-12 08:09:39
++++ b/crates/romacs-vm/src/prim/leaf/display_elements.rs	2026-12-12 09:30:25
+@@ -371,16 +371,18 @@
+     }
+ 
+     /// load_overlay_strings at P, overlays in ITREE_DESCENDING order: by
+-    /// decreasing start, then by when the itree last inserted each, which
+-    /// move-overlay and insertion before a front-advance start change and
+-    /// VM2 does not record. So two overlays showing strings here must not
+-    /// share a start. An overlay over invisible text shows both strings at
+-    /// either end.
++    /// decreasing start, then the earliest inserted first (the reverse of
++    /// `overlay_order::tree_order', `Overlay::inserted'). An overlay over
++    /// invisible text shows both strings at either end.
+     fn overlay_string_list(&mut self, p: i64) -> R<Vec<Value>> {
+-        let mut overlays = self.overlays_at(p)?;
+-        overlays.sort_by_key(|&(_, start, _)| std::cmp::Reverse(start));
++        let mut overlays = vec![];
++        for (overlay, start, end) in self.overlays_at(p)? {
++            let inserted = self.leaf.vm.overlay(overlay).map_err(Fault::Error)?.inserted;
++            overlays.push((overlay, start, end, inserted));
++        }
++        overlays.sort_by_key(|&(_, start, _, inserted)| (std::cmp::Reverse(start), inserted));
+         let mut entries = vec![];
+-        for (overlay, start, end) in overlays {
++        for (overlay, start, end, _) in overlays {
+             let property = self.leaf.vm.overlay_property(overlay, self.syms.invisible).map_err(Fault::Error)?;
+             let invisible = self.leaf.invisible_kind(property)? != 0;
+             let priority = self.leaf.vm.overlay_property(overlay, self.syms.priority).map_err(Fault::Error)?
+@@ -390,9 +392,6 @@
+                 let string = self.leaf.vm.overlay_property(overlay, key).map_err(Fault::Error)?;
+                 if shows && self.nonempty_string(string) { entries.push(OverlayEntry { overlay, string, priority, after, start }); }
+             }
+-        }
+-        if entries.iter().any(|a| entries.iter().any(|b| a.overlay != b.overlay && a.start == b.start)) {
+-            return Err(unsupported("of strings from overlays that share a start"));
+         }
+         Ok(display_order(entries))
+     }
+diff --color -ruN --exclude target a/crates/romacs-vm/src/prims/callint.rs b/crates/romacs-vm/src/prims/callint.rs
+--- a/crates/romacs-vm/src/prims/callint.rs	2026-12-12 08:09:39
++++ b/crates/romacs-vm/src/prims/callint.rs	2026-12-12 11:43:31
+@@ -763,8 +763,35 @@
+                 saved[POS] = fixnum(line_end.min(spec.len()) as i64);
+                 return Ok(Step::Call { f, args: vec![message, Value::NIL], then: read_argument, saved });
+             }
+-            b'a' | b'c' | b'k' | b'K' | b'M' | b'n' | b'N'
+-            | b'S' | b'x' | b'X' | b'z' | b'Z' => {
++            // callint.c:484-697, each code's reader called as its C calls
++            // it; `a' and `S' intern what was read.
++            b'a' | b'c' | b'k' | b'K' | b'M' | b'n' | b'N' | b'S' | b'x' | b'X' => {
++                let code = spec[pos];
++                let template = cx.make_string(prompt.to_vec(), crate::environment::multibyte(prompt));
++                let message = cx.format_message(template, &[])?;
++                let nil = Value::NIL;
++                let (name, args) = match code {
++                    b'a' => {
++                        let obarray = cx.intern("obarray");
++                        let obarray = cx.variable_value(obarray)?.unwrap_or(nil);
++                        ("completing-read", vec![message, obarray, cx.intern("fboundp"), Value::TRUE])
++                    }
++                    // GNU also puts `minibuffer-prompt' on the prompt.
++                    b'c' => ("read-char", vec![message, nil, nil]),
++                    b'k' => ("read-key-sequence", vec![message, nil, nil, nil, nil]),
++                    b'K' => ("read-key-sequence-vector", vec![message, nil, Value::TRUE, nil, nil]),
++                    b'M' => ("read-string", vec![message, nil, nil, nil, Value::TRUE]),
++                    b'n' | b'N' => ("read-number", vec![message]),
++                    b'S' => ("read-string", vec![message, nil, nil, nil, nil]),
++                    b'x' => ("read-minibuffer", vec![message]),
++                    _ => ("eval-minibuffer", vec![message]),
++                };
++                saved[POS] = fixnum(line_end.min(spec.len()) as i64);
++                let f = cx.intern(name);
++                let then = match code { b'a' | b'S' => intern_argument, b'c' => char_argument, _ => read_argument };
++                return Ok(Step::Call { f, args, then, saved });
++            }
++            b'z' | b'Z' => {
+                 let code = spec[pos] as char;
+                 return Err(unsupported(&format!("the input-reading code `{code}'")));
+             }
+@@ -800,6 +827,24 @@
+ 
+ /// An argument read from the user: it varies == 0, so the call is
+ /// arg_from_tty and the history quotes the value. Continue after its line.
++/// The character `c' read, its prompt then cleared (message1_nolog (0)).
++fn char_argument(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
++    let mut saved = saved.to_vec();
++    saved.push(value);
++    Ok(Step::Call { f: cx.intern("message"), args: vec![Value::NIL], then: char_cleared, saved })
++}
++
++fn char_cleared(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
++    let mut saved = saved.to_vec();
++    let value = saved.pop().expect("char_argument saved the character");
++    read_argument(cx, value, &saved)
++}
++
++/// The symbol named VALUE, the argument `a' and `S' read.
++fn intern_argument(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
++    Ok(Step::Call { f: cx.intern("intern"), args: vec![value], then: read_argument, saved: saved.to_vec() })
++}
++
+ fn read_argument(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
+     let mut saved = saved.to_vec();
+     let history = quotify(cx, value);
+diff --color -ruN --exclude target a/crates/romacs-vm/src/quit.rs b/crates/romacs-vm/src/quit.rs
+--- a/crates/romacs-vm/src/quit.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/quit.rs	2026-12-12 11:39:19
+@@ -702,6 +702,12 @@
+         if expired {
+             self.set_quit_variable("quit-flag", Value::TRUE);
+         }
++        // A C-g queued under `throw-on-input' is the interrupt GNU's
++        // terminal makes of it: `quit-flag' t, so `while-no-input' quits
++        // (and returns nil) rather than throwing as for other input.
++        if self.quit_variables()[2] != Value::NIL && self.with_host_input(|host| host.take_quit_char()).unwrap_or(false) {
++            self.handle_interrupt();
++        }
+         let [flag, inhibit, throw_on_input] = self.quit_variables();
+         if flag == Value::NIL && throw_on_input != Value::NIL && self.host_input_pending() {
+             self.set_quit_variable("quit-flag", throw_on_input);
+diff --color -ruN --exclude target a/crates/romacs-vm/src/symbols.rs b/crates/romacs-vm/src/symbols.rs
+--- a/crates/romacs-vm/src/symbols.rs	2026-12-10 18:14:32
++++ b/crates/romacs-vm/src/symbols.rs	2026-12-12 09:03:28
+@@ -82,7 +82,11 @@
+             // first intern so `Vm::new' leaves the heap empty.
+             let emacs = self.intern("emacs");
+             let list = self.alloc_cons(emacs, Value::NIL);
+-            self.declare_special_raw("features", list);
++            self.set_var(i, list);
++            // fns.c:6826 `Fmake_var_non_special': a `let' of `features' in
++            // lexical code is lexical (treesit's font-lock validator binds
++            // one around `display-warning', which `require's).
++            self.declare_special_slot(i, false);
+         }
+         // The first `obarray' is the variable, its slot kept as GNU's
+         // `Vobarray' is its symbol's; one interned after it was uninterned
+diff --color -ruN --exclude target a/lisp/calendar/calendar.el b/lisp/calendar/calendar.el
+--- a/lisp/calendar/calendar.el	2026-12-10 18:14:33
++++ b/lisp/calendar/calendar.el	2026-12-12 12:19:09
+@@ -49,6 +49,16 @@
+   "Days of the week considered weekend days: 0 means Sunday, 1 Monday."
+   :type '(repeat integer))
+ 
++(defcustom calendar-setup nil
++  "The calendar's window setup, as GNU's calendar.el has it: nil, `one-frame',
++`two-frames' or `calendar-only'.  Org's date prompt reads it
++(`org-read-date' binds it around its calendar); the month view here
++always uses a window of the selected frame."
++  :type '(choice (const :tag "Standard Calendar display" nil)
++                 (const :tag "Calendar and diary in separate frame" one-frame)
++                 (const :tag "Calendar and diary in separate frames" two-frames)
++                 (const :tag "Calendar only in separate frame" calendar-only)))
++
+ (defcustom calendar-debug-sexp nil
+   "Non-nil means a diary sexp or holiday form that fails enters the debugger."
+   :type 'boolean)

@@ -371,16 +371,18 @@ impl<'l, 'a> Source<'l, 'a> {
     }
 
     /// load_overlay_strings at P, overlays in ITREE_DESCENDING order: by
-    /// decreasing start, then by when the itree last inserted each, which
-    /// move-overlay and insertion before a front-advance start change and
-    /// VM2 does not record. So two overlays showing strings here must not
-    /// share a start. An overlay over invisible text shows both strings at
-    /// either end.
+    /// decreasing start, then the earliest inserted first (the reverse of
+    /// `overlay_order::tree_order', `Overlay::inserted'). An overlay over
+    /// invisible text shows both strings at either end.
     fn overlay_string_list(&mut self, p: i64) -> R<Vec<Value>> {
-        let mut overlays = self.overlays_at(p)?;
-        overlays.sort_by_key(|&(_, start, _)| std::cmp::Reverse(start));
+        let mut overlays = vec![];
+        for (overlay, start, end) in self.overlays_at(p)? {
+            let inserted = self.leaf.vm.overlay(overlay).map_err(Fault::Error)?.inserted;
+            overlays.push((overlay, start, end, inserted));
+        }
+        overlays.sort_by_key(|&(_, start, _, inserted)| (std::cmp::Reverse(start), inserted));
         let mut entries = vec![];
-        for (overlay, start, end) in overlays {
+        for (overlay, start, end, _) in overlays {
             let property = self.leaf.vm.overlay_property(overlay, self.syms.invisible).map_err(Fault::Error)?;
             let invisible = self.leaf.invisible_kind(property)? != 0;
             let priority = self.leaf.vm.overlay_property(overlay, self.syms.priority).map_err(Fault::Error)?
@@ -390,9 +392,6 @@ impl<'l, 'a> Source<'l, 'a> {
                 let string = self.leaf.vm.overlay_property(overlay, key).map_err(Fault::Error)?;
                 if shows && self.nonempty_string(string) { entries.push(OverlayEntry { overlay, string, priority, after, start }); }
             }
-        }
-        if entries.iter().any(|a| entries.iter().any(|b| a.overlay != b.overlay && a.start == b.start)) {
-            return Err(unsupported("of strings from overlays that share a start"));
         }
         Ok(display_order(entries))
     }

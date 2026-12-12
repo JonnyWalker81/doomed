@@ -57,7 +57,7 @@ def project(emacs):
 class Doom:
     """A Doom session in a pty, with Lisp state read back through files."""
 
-    def __init__(self, emacs, files, extra_env=None, startup=200.0, size=(120, 36)):
+    def __init__(self, emacs, files, extra_env=None, startup=200.0, size=(120, 36), ready=None):
         doom_tty.prepare()
         env = doom_tty.environment(emacs)
         env.update(extra_env or {})
@@ -66,7 +66,7 @@ class Doom:
         self.s = t.Session(shutil.which(argv[0]), argv[1:], cols=size[0], rows=size[1], env=env)
         self.started = time.monotonic()
         # Settled: doom-finalize has run (`doom-init-time'), after the startup hooks.
-        if not self.s.wait_for(lambda sc: os.path.basename(files[0]) in sc.text(), startup):
+        if not self.s.wait_for(ready or (lambda sc: os.path.basename(files[0]) in sc.text()), startup):
             raise Failed(f"{files[0]} never showed\n{self.s.screen.dump()}")
         self.first_screen = time.monotonic() - self.started
         deadline = time.monotonic() + startup
@@ -106,11 +106,19 @@ class Doom:
             os.remove(out)
         if quit:
             self.quit()
-        self.s.send("\x1b:" + f'(with-temp-file "{out}" (prin1 (with-current-buffer (window-buffer (selected-window)) {expr}) (current-buffer)))' + "\r")
+        form = "\x1b:" + f'(with-temp-file "{out}" (prin1 (with-current-buffer (window-buffer (selected-window)) {expr}) (current-buffer)))' + "\r"
+        self.s.send(form)
         end = time.monotonic() + timeout
+        asked = time.monotonic()
         while not os.path.exists(out) or os.path.getsize(out) == 0 and time.monotonic() < end - timeout / 2:
             if time.monotonic() > end:
                 raise Failed(f"no answer to {expr}\n{self.s.screen.dump()}")
+            # A quit or an error still being handled discards type-ahead (GNU's
+            # Fdiscard_input), so a query that left no prompt is asked once more.
+            if asked and time.monotonic() - asked > 5 and not any("Eval:" in l for l in self.s.screen.lines()[-3:]):
+                print(f"lisp: the query never reached the prompt, asked again", flush=True)
+                asked = None
+                self.s.send(form)
             self.s.pump_quietly(0.05)
         self.s.pump(0.2)
         with open(out) as f:

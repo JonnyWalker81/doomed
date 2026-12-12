@@ -763,8 +763,35 @@ fn arg_codes(cx: &mut Leaf<'_>, mut saved: Vec<Value>, spec: std::borrow::Cow<'s
                 saved[POS] = fixnum(line_end.min(spec.len()) as i64);
                 return Ok(Step::Call { f, args: vec![message, Value::NIL], then: read_argument, saved });
             }
-            b'a' | b'c' | b'k' | b'K' | b'M' | b'n' | b'N'
-            | b'S' | b'x' | b'X' | b'z' | b'Z' => {
+            // callint.c:484-697, each code's reader called as its C calls
+            // it; `a' and `S' intern what was read.
+            b'a' | b'c' | b'k' | b'K' | b'M' | b'n' | b'N' | b'S' | b'x' | b'X' => {
+                let code = spec[pos];
+                let template = cx.make_string(prompt.to_vec(), crate::environment::multibyte(prompt));
+                let message = cx.format_message(template, &[])?;
+                let nil = Value::NIL;
+                let (name, args) = match code {
+                    b'a' => {
+                        let obarray = cx.intern("obarray");
+                        let obarray = cx.variable_value(obarray)?.unwrap_or(nil);
+                        ("completing-read", vec![message, obarray, cx.intern("fboundp"), Value::TRUE])
+                    }
+                    // GNU also puts `minibuffer-prompt' on the prompt.
+                    b'c' => ("read-char", vec![message, nil, nil]),
+                    b'k' => ("read-key-sequence", vec![message, nil, nil, nil, nil]),
+                    b'K' => ("read-key-sequence-vector", vec![message, nil, Value::TRUE, nil, nil]),
+                    b'M' => ("read-string", vec![message, nil, nil, nil, Value::TRUE]),
+                    b'n' | b'N' => ("read-number", vec![message]),
+                    b'S' => ("read-string", vec![message, nil, nil, nil, nil]),
+                    b'x' => ("read-minibuffer", vec![message]),
+                    _ => ("eval-minibuffer", vec![message]),
+                };
+                saved[POS] = fixnum(line_end.min(spec.len()) as i64);
+                let f = cx.intern(name);
+                let then = match code { b'a' | b'S' => intern_argument, b'c' => char_argument, _ => read_argument };
+                return Ok(Step::Call { f, args, then, saved });
+            }
+            b'z' | b'Z' => {
                 let code = spec[pos] as char;
                 return Err(unsupported(&format!("the input-reading code `{code}'")));
             }
@@ -800,6 +827,24 @@ fn buffer_default(cx: &mut Leaf<'_>, default: Value, saved: &[Value]) -> Next {
 
 /// An argument read from the user: it varies == 0, so the call is
 /// arg_from_tty and the history quotes the value. Continue after its line.
+/// The character `c' read, its prompt then cleared (message1_nolog (0)).
+fn char_argument(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
+    let mut saved = saved.to_vec();
+    saved.push(value);
+    Ok(Step::Call { f: cx.intern("message"), args: vec![Value::NIL], then: char_cleared, saved })
+}
+
+fn char_cleared(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+    let mut saved = saved.to_vec();
+    let value = saved.pop().expect("char_argument saved the character");
+    read_argument(cx, value, &saved)
+}
+
+/// The symbol named VALUE, the argument `a' and `S' read.
+fn intern_argument(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
+    Ok(Step::Call { f: cx.intern("intern"), args: vec![value], then: read_argument, saved: saved.to_vec() })
+}
+
 fn read_argument(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
     let history = quotify(cx, value);

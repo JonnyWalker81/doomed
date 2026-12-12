@@ -93,6 +93,13 @@ pub trait HostInput {
     fn key_pending(&mut self) -> bool {
         self.input_pending()
     }
+    /// Take a queued quit character (C-g) out of the input, if one is
+    /// queued: GNU's terminal delivers it as an interrupt (the tty's VINTR,
+    /// keyboard.c handle_interrupt), never as input `throw-on-input'
+    /// throws for. A host that queues no keys answers false.
+    fn take_quit_char(&mut self) -> bool {
+        false
+    }
     /// Paint `frame`; return the layout's window ends to commit
     /// (`Vm::display_apply_layout').
     fn redisplay(&mut self, frame: HostFrame<'_>) -> std::result::Result<Vec<crate::WindowEnd>, String>;

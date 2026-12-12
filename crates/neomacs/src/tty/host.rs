@@ -237,6 +237,15 @@ impl HostInput for Terminal {
         !self.queue.is_empty()
     }
 
+    fn take_quit_char(&mut self) -> bool {
+        self.take_ready();
+        let quit = HostEvent::Key(CommandEvent::Character(romacs_vm::QUIT_CHAR));
+        match self.queue.iter().position(|event| *event == quit) {
+            Some(i) => { self.queue.remove(i); true }
+            None => false,
+        }
+    }
+
     fn redisplay(&mut self, frame: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> {
         self.paint(frame)
     }

@@ -920,9 +920,10 @@ static FONT_WIDTH_TABLE: &[Init] = &[
 ];
 
 /// C_SPECIALS that GNU leaves bound but not special: lread.c:5559 clears
-/// `declared_special' on `values', so a `let' of it is lexical, and
-/// keyboard.c:14099 only sets `echo-area-clear-hook'.
-pub(crate) const NOT_SPECIAL: &[&str] = &["values", "echo-area-clear-hook"];
+/// `declared_special' on `values', so a `let' of it is lexical,
+/// keyboard.c:13959 on `top-level', and keyboard.c:14099 only sets
+/// `echo-area-clear-hook'.
+pub(crate) const NOT_SPECIAL: &[&str] = &["values", "top-level", "echo-area-clear-hook"];
 
 /// The runtime storage GNU keeps in C globals and `buffer_defaults`.
 #[derive(romacs_snapshot::Snapshot)]

@@ -95,3 +95,20 @@
 (autoload 'probe-auto-loaded "probe-auto-lib" nil t)
 (defvar probe-auto-loader (lambda () (probe-auto-loaded 2)))
 (probe late-macro-loaded-by-autoload (funcall probe-auto-loader))
+;; GNU makes `features' non-special (fns.c `Fmake_var_non_special'): a
+;; `let' of it in lexical code is lexical.  treesit's font-lock validator
+;; binds one around `display-warning', whose buffer's mode hooks `require'.
+(probe features-not-special
+  (list (special-variable-p 'features) (special-variable-p 'top-level) (special-variable-p 'values)
+        (let ((features "not a list")) (list (stringp features) (featurep 'emacs) (condition-case e (require 'subr-x) (error e))))))
+;; callint.c's reading codes (`c' too, which evil-surround's `cs' reads
+;; with; in batch its prompt echoes to stderr, so the tty suite's
+;; editing/surround checks that one).
+(probe interactive-reading-codes
+  (list (let ((unread-command-events (list ?\C-x ?\C-f))) (call-interactively (lambda (k) (interactive "k") k)))
+        (let ((unread-command-events (list ?\C-x ?\C-f))) (call-interactively (lambda (k) (interactive "K") k)))
+        (let ((current-prefix-arg 7)) (call-interactively (lambda (n) (interactive "N") n)))))
+;; Org's date prompt (`org-read-date', the agenda) reads `calendar-setup',
+;; which romacs's own calendar.el dropped.
+(probe calendar-setup-defined
+  (progn (require 'calendar) (list (boundp 'calendar-setup) (default-value 'calendar-setup))))

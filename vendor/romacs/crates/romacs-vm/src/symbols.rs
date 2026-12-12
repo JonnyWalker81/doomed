@@ -82,7 +82,11 @@ impl Vm {
             // first intern so `Vm::new' leaves the heap empty.
             let emacs = self.intern("emacs");
             let list = self.alloc_cons(emacs, Value::NIL);
-            self.declare_special_raw("features", list);
+            self.set_var(i, list);
+            // fns.c:6826 `Fmake_var_non_special': a `let' of `features' in
+            // lexical code is lexical (treesit's font-lock validator binds
+            // one around `display-warning', which `require's).
+            self.declare_special_slot(i, false);
         }
         // The first `obarray' is the variable, its slot kept as GNU's
         // `Vobarray' is its symbol's; one interned after it was uninterned

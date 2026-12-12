@@ -702,6 +702,12 @@ impl Vm {
         if expired {
             self.set_quit_variable("quit-flag", Value::TRUE);
         }
+        // A C-g queued under `throw-on-input' is the interrupt GNU's
+        // terminal makes of it: `quit-flag' t, so `while-no-input' quits
+        // (and returns nil) rather than throwing as for other input.
+        if self.quit_variables()[2] != Value::NIL && self.with_host_input(|host| host.take_quit_char()).unwrap_or(false) {
+            self.handle_interrupt();
+        }
         let [flag, inhibit, throw_on_input] = self.quit_variables();
         if flag == Value::NIL && throw_on_input != Value::NIL && self.host_input_pending() {
             self.set_quit_variable("quit-flag", throw_on_input);

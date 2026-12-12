@@ -223,6 +223,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
     counted! { "input";
         fn input_pending(&mut self) -> bool;
         fn key_pending(&mut self) -> bool;
+        fn take_quit_char(&mut self) -> bool;
         fn redisplay(&mut self, frame: HostFrame) -> Result<Vec<WindowEnd>, String>;
         fn next_event(&mut self, timeout: Option<Duration>) -> Result<HostEvent, String>;
         fn typing_settled(&mut self, outcomes: Vec<crate::KeyOutcome>) -> Vec<crate::KeyOutcome>;

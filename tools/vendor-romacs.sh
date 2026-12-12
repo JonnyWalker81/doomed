@@ -53,11 +53,15 @@ python3 -I "$tools/trim-romacs-workspace.py" "$dst"
 # grammar search's negative cache, and NEOMACS_LOAD_PROFILE's per-file
 # timings), then GNU dynamic modules (romacs-modules.patch: emacs_env_31,
 # module-load, module suffixes for load/require, user pointers and module
-# functions as `Object::Module', which world images refuse). A failed
+# functions as `Object::Module', which world images refuse), then daily
+# workflows' (romacs-daily.patch: `features' and `top-level' not special
+# as in GNU, overlay strings sharing a start shown in itree order, a C-g
+# under `throw-on-input' an interrupt, callint's reading codes, calendar.el's
+# `calendar-setup' for Org's date prompt). A failed
 # apply means upstream moved under it: port
 # the rejects, then regenerate that patch against the tree the ones before
 # it leave.
-for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch romacs-perf.patch romacs-startup.patch romacs-modules.patch; do
+for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch romacs-perf.patch romacs-startup.patch romacs-modules.patch romacs-daily.patch; do
   [ -s "$tools/$p" ] && patch -s -d "$dst" -p1 --forward < "$tools/$p"
 done
 # GNU libraries romacs dropped that Doom's packages require, copied from
