@@ -782,3 +782,166 @@ diff --color -ruN base/romacs/lisp/simple.el romacs/lisp/simple.el
  defsubr! { name = "terminal-name", gnu = "terminal.c:517", effect = Reads,
  fn terminal_name(cx; optional terminal: Value) {
      let (name, _) = cx.windows().terminal_name(terminal)?;
+--- a/crates/romacs-vm/src/compile.rs
++++ b/crates/romacs-vm/src/compile.rs
+@@ -680,6 +680,16 @@
+         matches!(self.slots[slot].function, Value::UNBOUND | Value::NIL)
+     }
+ 
++    /// Whether a call of SLOT's function compiled now must read its cell
++    /// again when reached: a void cell, or an autoload of a function, whose
++    /// file may define a macro instead (Doom's `use-package! :commands' of
++    /// evil-easymotion's `evilem-create').  GNU's eval_sub reads the cell at
++    /// each evaluation of the call.
++    pub(crate) fn function_late(&self, slot: usize) -> bool {
++        let cell = self.slots[slot].function;
++        self.function_void(slot) || (self.autoload_object(cell) && !self.autoload_macro(cell))
++    }
++
+     /// SLOT's cell read when reached: a void one takes the call at once, with
+     /// no arguments, so its (void-function HEAD) comes before any argument
+     /// runs. The caller compiles the call and points the jump returned past it.
+@@ -703,8 +713,9 @@
+     /// interpreter reads the cell when it reaches the call, and a head
+     /// that became a macro by then (an autoload the body itself installed,
+     /// a `defmacro' run after the defun) expands there (eval.c eval_sub).
+-    /// Emits that reach-time check: a cell that is now `(macro . F)' or an
+-    /// autoload takes F's reach thunk, which compiles F as it stands then.
++    /// Emits that reach-time check: a cell that is now `(macro . F)' takes
++    /// F's reach thunk, which compiles F as it stands then; an autoload is
++    /// loaded first.
+     /// Returns the register for F's value and the jump into the plain call,
+     /// which the caller points past by `late_macro_join'.
+     pub(crate) fn late_macro_guard(&mut self, b: &mut Builder, slot: usize, f: &Form) -> Result<(usize, usize)> {
+@@ -731,6 +742,8 @@
+         b.code[not_macro] = Op::Unless(is_macro, b.code.len());
+         let is_autoload = is(self, b, "autoload");
+         let plain = b.emit(Op::Unless(is_autoload, 0));
++        // eval_sub loads an autoload, then dispatches on what it defined.
++        self.call_registers(b, "autoload-do-load", &[cell, symbol]);
+         b.code[to_thunk] = Op::Jump(b.code.len());
+         let value = self.reach_thunk(b, f)?;
+         b.emit(Op::Move(out, value));
+--- a/crates/romacs-vm/src/node.rs
++++ b/crates/romacs-vm/src/node.rs
+@@ -616,9 +616,9 @@
+                 return Err(format!("defer unresolved function {head}"));
+             }
+         }
+-        // Eager bodies too: a head void now may be a macro when reached.
++        // Eager bodies too: a head void or autoloaded now may be a macro when reached.
+         let late_macro = if target.is_none() && !sealed && !self.mutator.defer_expansion_errors
+-            && self.names.get(head).is_none_or(|&slot| self.function_void(slot))
++            && self.names.get(head).is_none_or(|&slot| self.function_late(slot))
+         {
+             let slot = self.slot(head);
+             let nodes: Vec<Form> = args.iter().map(|&a| self.node_form(a)).collect::<Result<_>>()?;
+@@ -676,7 +676,7 @@
+     }
+     /// The call of HEAD's function on the values in registers ARGS, as
+     /// `expr_plain_call' emits a call of a defined function.
+-    fn call_registers(&mut self, b: &mut Builder, head: &str, args: &[usize]) -> usize {
++    pub(crate) fn call_registers(&mut self, b: &mut Builder, head: &str, args: &[usize]) -> usize {
+         let sealed = sealed::target(head, args.len()).is_some();
+         let loader_guard = if !sealed && b.loader_order && self.names.get(head).is_none_or(|&slot| self.function_void(slot)) {
+             let slot = self.slot(head);
+--- a/crates/romacs-regex/src/engine/optimize.rs
++++ b/crates/romacs-regex/src/engine/optimize.rs
+@@ -68,6 +68,37 @@
+     Some(total)
+ }
+ 
++/// When every match of PATTERN ends where its last `\=` matched, the most
++/// characters such a match holds ([`pattern_max_match_chars`]): a match
++/// that has to end at point starts at most that many characters before
++/// it, so a backward search tries no earlier start (`looking-back` with
++/// no limit). None when a path can end without passing that `\=` last,
++/// or no bound is known.
++pub fn point_terminal_max_chars(pattern: &CompiledPattern) -> Option<usize> {
++    let bytecode = &pattern.buffer;
++    let mut ops = Vec::new();
++    let mut pc = 0usize;
++    while pc < bytecode.len() {
++        let op = RegexOp::from_byte(bytecode[pc])?;
++        ops.push((pc, op));
++        pc += opcode_len(bytecode, pc).filter(|&len| len > 0)?;
++    }
++    // The last opcode that does anything, past group ends and no-ops.
++    let &(dot, last) = ops.iter().rev().find(|(_, op)| !matches!(op, RegexOp::Succeed | RegexOp::NoOp | RegexOp::StopMemory))?;
++    if last != RegexOp::AtDot {
++        return None;
++    }
++    // A jump landing past the `\=` ends a match without it.
++    for &(pc, op) in &ops {
++        let jumps = matches!(op, RegexOp::Jump | RegexOp::OnFailureJump | RegexOp::OnFailureKeepStringJump
++            | RegexOp::OnFailureJumpLoop | RegexOp::OnFailureJumpNastyloop | RegexOp::OnFailureJumpSmart);
++        if jumps && (pc as i64) + 3 + i64::from(extract_number(bytecode, pc + 1)) > dot as i64 {
++            return None;
++        }
++    }
++    pattern_max_match_chars(pattern)
++}
++
+ /// Is `[start, end)` exactly one character-matching opcode?  GNU
+ /// `skip_one_char (laststart) == b` (regex-emacs.c:1928): the compiler
+ /// splits trailing multi-char `exactn`s before postfix operators, so a
+--- a/crates/romacs-regex/src/lib.rs
++++ b/crates/romacs-regex/src/lib.rs
+@@ -75,7 +75,7 @@
+ // Match.
+ pub use engine::matcher::fail::{MATCHER_OVERFLOW_MESSAGE, take_matcher_overflow};
+ pub use engine::matcher::{HorizonMatch, re_match, re_match_horizon};
+-pub use engine::optimize::pattern_max_match_chars;
++pub use engine::optimize::{pattern_max_match_chars, point_terminal_max_chars};
+ pub use engine::line_local::pattern_is_line_local;
+ pub use engine::search::{HorizonSearch, re_search, re_search_horizon};
+ // Host boundary: syntax and case.
+--- a/crates/romacs-vm/src/regexp.rs
++++ b/crates/romacs-vm/src/regexp.rs
+@@ -1406,8 +1406,16 @@
+             let prepared = source.map(|source| syntax::VmSyntax::new(self, source));
+             let syntax: &dyn regex::SyntaxLookup = match &prepared { Some(prepared) => prepared, None => &regex::DefaultSyntaxLookup };
+             let rebase = |base| { if let Some(p) = &prepared { p.set_base(base); } };
++            // A pattern every match of which ends at its trailing `\=`
++            // (`looking-back`) matches only from a start at most its longest
++            // match before point: earlier starts are not tried. GNU tries them
++            // all, back to LIMIT. LIMIT itself still places point on failure.
++            let floor = match (count, regex::point_terminal_max_chars(compiled)) {
++                (-1, Some(chars)) if !looking => limit.max(origin.saturating_sub(chars.saturating_mul(regex::emacs_char::MAX_MULTIBYTE_LENGTH))),
++                _ => limit,
++            };
+             let mut search = chunked::ChunkSearch::new(store_text, low, high, origin);
+-            let (matched, failed) = search.run_repeat(compiled, syntax, &rebase, looking, count, limit, &mut point);
++            let (matched, failed) = search.run_repeat(compiled, syntax, &rebase, looking, count, floor, &mut point);
+             (matched, failed, search.overflow)
+         };
+         let character = |vm: &Self, byte: usize| vm.regexp_buffer_char(index, byte);
+--- a/crates/romacs-vm/src/annotation_primitives.rs
++++ b/crates/romacs-vm/src/annotation_primitives.rs
+@@ -1797,12 +1797,25 @@
+         if bound <= position {
+             return Value::integer(bound).map_err(Fault::Error);
+         }
++        // In a multibyte buffer only the runs of the text properties that
++        // decide PROPERTY can change it: step by those, not by every run
++        // (`field-end' over a fontified buffer). A malformed alias list
++        // leaves every run deciding.
++        let keys = match self.object_if(object) {
++            Some(Object::Buffer(_)) if !string => self.deciding_keys(property).ok(),
++            _ => None,
++        };
+         let (mut at, mut steps) = (bytes.start, 0u32);
+         while at < bytes.end {
+             // A constant property can span millions of other runs.
+             steps = steps.wrapping_add(1);
+             if steps.is_multiple_of(1024) { self.native_poll()?; }
+-            let mut next = self.property_next_text_boundary(object, at, bytes.end);
++            let mut next = match (&keys, self.object_if(object)) {
++                (Some(keys), Some(Object::Buffer(b))) => keys.iter().fold(bytes.end, |next, key| {
++                    next.min(ByteOffset(b.store().props().single_prop_change(romacs_store::Dir::Forward, at.0, next.0, crate::store_val::store_key(*key)).0))
++                }),
++                _ => self.property_next_text_boundary(object, at, bytes.end),
++            };
+             if !string {
+                 next = next.min(
+                     self.next_overlay_change_own(object, at)

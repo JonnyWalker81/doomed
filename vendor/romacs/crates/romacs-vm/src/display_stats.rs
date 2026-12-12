@@ -46,6 +46,75 @@ thread_local! {
     static HOST_BASE: std::cell::Cell<[u64; COUNTS - HOST]> = const { std::cell::Cell::new([0; COUNTS - HOST]) };
 }
 
+/// The parts of a window's redisplay whose time `phase_times` reports
+/// (not in GNU): a host's per-paint budget.
+#[derive(Clone, Copy)]
+pub enum Phase {
+    /// Keeping point visible, from the window's old start.
+    Visibility,
+    /// Fontifying what the window shows, the Lisp it calls included.
+    Fontify,
+    /// Expanding the mode and header lines.
+    Bands,
+    /// Converting the window's text for its publication.
+    Text,
+    /// Answering a window from its last publication (`reuse_shown`).
+    Reuse,
+}
+const PHASES: usize = 5;
+/// Each phase's name, in `Phase` order.
+pub const PHASE_NAMES: [&str; PHASES] = ["visibility", "fontify", "bands", "text", "reuse"];
+
+thread_local! {
+    static PHASE_TIME: std::cell::Cell<[std::time::Duration; PHASES]> = const { std::cell::Cell::new([std::time::Duration::ZERO; PHASES]) };
+    static PHASE_DEPTH: std::cell::Cell<[u32; PHASES]> = const { std::cell::Cell::new([0; PHASES]) };
+}
+
+/// Time F under PHASE; a phase inside itself counts once.
+pub(crate) fn timed<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
+    let i = phase as usize;
+    let mut depth = PHASE_DEPTH.get();
+    depth[i] += 1;
+    PHASE_DEPTH.set(depth);
+    let start = std::time::Instant::now();
+    let out = f();
+    let mut depth = PHASE_DEPTH.get();
+    depth[i] -= 1;
+    PHASE_DEPTH.set(depth);
+    if depth[i] == 0 {
+        let mut time = PHASE_TIME.get();
+        time[i] += start.elapsed();
+        PHASE_TIME.set(time);
+    }
+    out
+}
+
+/// The time this thread spent in each `Phase`, by `PHASE_NAMES`.
+pub fn phase_times() -> [(&'static str, std::time::Duration); PHASES] {
+    let time = PHASE_TIME.get();
+    std::array::from_fn(|i| (PHASE_NAMES[i], time[i]))
+}
+
+/// What `tallies` counts on this thread: windows reused and rebuilt,
+/// conversions begun afresh, bands expanded.
+#[derive(Clone, Copy)]
+pub(crate) enum Tally { Reused, Rebuilt, Texts, Bands, Carried, Dropped }
+const TALLIES: usize = 6;
+const TALLY_NAMES: [&str; TALLIES] = ["reused", "rebuilt", "texts", "bands", "carried", "dropped"];
+thread_local! {
+    static TALLY: std::cell::Cell<[u64; TALLIES]> = const { std::cell::Cell::new([0; TALLIES]) };
+}
+pub(crate) fn tally(which: Tally) {
+    let mut t = TALLY.get();
+    t[which as usize] += 1;
+    TALLY.set(t);
+}
+/// This thread's tallies, by name.
+pub fn tallies() -> [(&'static str, u64); TALLIES] {
+    let t = TALLY.get();
+    std::array::from_fn(|i| (TALLY_NAMES[i], t[i]))
+}
+
 /// Redisplay's own counts since the VM started, the cycle under way, and
 /// the VM's counts as the last reset read them.
 #[derive(Clone, Copy, Debug, Default, romacs_snapshot::Snapshot)]

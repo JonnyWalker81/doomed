@@ -36,6 +36,10 @@ pub(crate) struct Ui {
     pub(crate) host_wait: Option<HostWait>,
     /// The text terminal the initial frame shows on (text_terminal.rs).
     pub(crate) text_terminal: Option<crate::TextTerminal>,
+    /// keyboard.c `input_was_pending': whether more input waited when the
+    /// last read took its event. A read redisplays with input pending
+    /// unless this is set too (host_input.rs `skips_redisplay`).
+    pub(crate) input_was_pending: bool,
 }
 
 impl Ui {

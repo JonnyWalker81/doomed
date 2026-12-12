@@ -616,9 +616,9 @@ impl Vm {
                 return Err(format!("defer unresolved function {head}"));
             }
         }
-        // Eager bodies too: a head void now may be a macro when reached.
+        // Eager bodies too: a head void or autoloaded now may be a macro when reached.
         let late_macro = if target.is_none() && !sealed && !self.mutator.defer_expansion_errors
-            && self.names.get(head).is_none_or(|&slot| self.function_void(slot))
+            && self.names.get(head).is_none_or(|&slot| self.function_late(slot))
         {
             let slot = self.slot(head);
             let nodes: Vec<Form> = args.iter().map(|&a| self.node_form(a)).collect::<Result<_>>()?;
@@ -676,7 +676,7 @@ impl Vm {
     }
     /// The call of HEAD's function on the values in registers ARGS, as
     /// `expr_plain_call' emits a call of a defined function.
-    fn call_registers(&mut self, b: &mut Builder, head: &str, args: &[usize]) -> usize {
+    pub(crate) fn call_registers(&mut self, b: &mut Builder, head: &str, args: &[usize]) -> usize {
         let sealed = sealed::target(head, args.len()).is_some();
         let loader_guard = if !sealed && b.loader_order && self.names.get(head).is_none_or(|&slot| self.function_void(slot)) {
             let slot = self.slot(head);

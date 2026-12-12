@@ -182,7 +182,7 @@ mod display;
 mod motion;
 mod display_stats;
 mod step_call;
-pub use display_stats::TriggerBracket;
+pub use display_stats::{TriggerBracket, phase_times, tallies};
 mod fringe;
 mod tab_bar;
 mod overlay_order;

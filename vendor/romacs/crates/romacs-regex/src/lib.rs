@@ -75,7 +75,7 @@ pub use engine::pattern::{CompiledPattern, MatchRegisters};
 // Match.
 pub use engine::matcher::fail::{MATCHER_OVERFLOW_MESSAGE, take_matcher_overflow};
 pub use engine::matcher::{HorizonMatch, re_match, re_match_horizon};
-pub use engine::optimize::pattern_max_match_chars;
+pub use engine::optimize::{pattern_max_match_chars, pattern_reads_point, point_terminal_max_chars};
 pub use engine::line_local::pattern_is_line_local;
 pub use engine::search::{HorizonSearch, re_search, re_search_horizon};
 // Host boundary: syntax and case.

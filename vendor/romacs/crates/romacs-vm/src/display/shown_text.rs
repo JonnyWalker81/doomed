@@ -148,7 +148,7 @@ impl Vm {
     pub(super) fn splice_mini_window(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<Option<Vec<mini_window::Segment>>> {
         let spliced = self.splice_overlay_strings(window, buffer, &shown.text.utf8)?;
         if !spliced.has_strings() { return Ok(None); }
-        self.note_string();
+        self.note_string(None);
         let TextSlice { utf8, face_runs, raw, extends } = &shown.text;
         let mut strings = vec![];
         let ft = self.display_state.table(&shown.table);
@@ -253,13 +253,13 @@ impl Vm {
         let buffer = self.window(window)?.buffer;
         // Where the window shows more than its buffer's characters, it
         // publishes the elements GNU's iterator delivers; where the iterator
-        // refuses them, the characters. A window showing line numbers is
-        // converted for each question: their width depends on point. A
+        // refuses them, the characters. Line numbers are no part of a
+        // walk: each question labels the rows it reads (`shown_from`). A
         // walk is kept only while its window is converted (`keep_walk`):
         // a question outside that keys none.
         let elements = !mini && self.shows_elements(window, buffer, question.shown.clone())?;
         let converting = self.display_state.converting == Some(self.window(window)?.id);
-        let keyed = kept && converting && !mini && question.labels.is_none();
+        let keyed = kept && converting && !mini;
         let walk = if elements { self.element_walk(window, &mut question, rows, region.as_ref(), keyed)? } else { None };
         let walk = match walk {
             Some(walk) => walk,

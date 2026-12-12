@@ -564,7 +564,7 @@ fn wait<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, display: bool) -> Result
         // current there is nothing to show, so the block is skipped, as
         // read_char skips redisplay (`Vm::echo_current').
         if redraw && m.leaf((), |vm, ()| {
-            Ok::<_, String>(!vm.redisplay_inhibited()? && !(vm.echo_current() && with_waiting(vm, |wait| wait.host.input_pending())))
+            Ok::<_, String>(!vm.redisplay_inhibited()? && !(vm.echo_current() && skips_redisplay(vm)))
         })? {
             match crate::command_loop::non_command_scope(m, gc.by_ref(), show_before_read)? {
                 BeforeRead::Painted => redraw = false,
@@ -603,8 +603,13 @@ fn show_before_read<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>) -> Result<Be
     // deadline depends on. Let Lisp compute the deadline again when they do.
     let before = wait_state(m, gc.by_ref())?;
     let echoed = synchronize_echo(m, gc.by_ref())?;
-    let paint_needed = echoed || !m.leaf((), |vm, ()| with_waiting(vm, |wait| wait.host.input_pending()));
+    let paint_needed = echoed || !m.leaf((), |vm, ()| skips_redisplay(vm));
     if paint_needed {
+        // read_char's loop: `input_was_pending = input_pending', then redisplay.
+        m.leaf((), |vm, ()| {
+            let pending = with_waiting(vm, |wait| wait.host.input_pending());
+            vm.ui(|ui| ui.input_was_pending = pending);
+        });
         threaded::redisplay(m, gc.by_ref(), (), |vm, (), (started, frame)| paint(vm, started, frame))?;
     }
     if wait_state(m, gc.by_ref())? != before {
@@ -612,6 +617,15 @@ fn show_before_read<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>) -> Result<Be
         return Ok(BeforeRead::Ended);
     }
     Ok(if paint_needed { BeforeRead::Painted } else { BeforeRead::NotPainted })
+}
+
+/// keyboard.c `read_char': redisplay is skipped only while input is
+/// pending and was pending already when the last read took its event, so
+/// a command that ran long enough for the next key to arrive still shows
+/// what it did before that key runs; only when keys queue up faster than
+/// they run does the screen wait for them.
+fn skips_redisplay(vm: &mut Vm) -> bool {
+    with_waiting(vm, |wait| wait.host.input_pending()) && vm.ui(|ui| ui.input_was_pending).unwrap_or(false)
 }
 
 fn synchronize_echo<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>) -> Result<bool> {
@@ -743,7 +757,16 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<(Option<u64>, u32, u32)>, b
         HostEvent::Background => (None, false),
         // Lisp reads it (command_loop/idle.rs).
         HostEvent::Process => (None, ended(vm, HostEvent::Timeout)),
-        event => (None, ended_from(vm, event, frame)),
+        event => {
+            // kbd_buffer_get_event's `input_pending = readable_events (0)'
+            // once it took the event, which read_char's exit keeps as
+            // `input_was_pending'.
+            if matches!(event, HostEvent::Key(_) | HostEvent::NativeKey(..)) {
+                let more = with_waiting(vm, |wait| wait.host.input_pending());
+                vm.ui(|ui| ui.input_was_pending = more);
+            }
+            (None, ended_from(vm, event, frame))
+        }
     })
 }
 

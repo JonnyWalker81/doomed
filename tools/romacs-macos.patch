@@ -2362,3 +2362,96 @@ diff --color -ruN a/crates/romacs-vm/src/world/arena.rs b/crates/romacs-vm/src/w
      } else {
          // UNSAFE(madvise on memory this module maps has no safe wrapper: rustix's is unsafe)
          // SAFETY: the LEN bytes from AT are free pages of the arena
+--- a/crates/romacs-vm/src/host/clock.rs
++++ b/crates/romacs-vm/src/host/clock.rs
+@@ -298,28 +298,34 @@
+ // HOST(acquisition): a sampler thread with its clock and /proc descriptors, in place of a signal timer
+ pub fn cpu_sampler(interval: u64, ticks: std::sync::Arc<std::sync::atomic::AtomicU64>) -> io::Result<std::sync::mpsc::Sender<()>> {
+     gate(|| "cpu profiler sampler".into())?;
+-    let clock = sys::ThreadCpuClock::of_this_thread()?;
+-    let cpu_time = move || clock.now();
+-    // A thread allowed only one CPU shares it with the sampler, which
+-    // never sees it there: for it, runnable has to stand for running.
+-    // Read once: an affinity changed later takes a profiler restart.
+     #[cfg(target_os = "linux")]
+-    let alone = rustix::thread::sched_getaffinity(None).map_err(os)?.count() == 1;
+-    // No affinity on macOS: every thread may run on every processor.
+-    #[cfg(not(target_os = "linux"))]
+-    let alone = false;
+-    let stat = File::open("/proc/thread-self/stat")?;
+-    // stat's third field, after the parenthesized command name.
+-    let runnable = move || {
+-        use std::os::unix::fs::FileExt;
+-        let mut text = [0u8; 512];
+-        let n = stat.read_at(&mut text, 0).ok()?;
+-        let close = text[..n].iter().rposition(|&b| b == b')')?;
+-        Some(text.get(close + 2) == Some(&b'R'))
++    let running = {
++        let clock = sys::ThreadCpuClock::of_this_thread()?;
++        let cpu_time = move || clock.now();
++        // A thread allowed only one CPU shares it with the sampler, which
++        // never sees it there: for it, runnable has to stand for running.
++        // Read once: an affinity changed later takes a profiler restart.
++        let alone = rustix::thread::sched_getaffinity(None).map_err(os)?.count() == 1;
++        let stat = File::open("/proc/thread-self/stat")?;
++        // stat's third field, after the parenthesized command name.
++        let runnable = move || {
++            use std::os::unix::fs::FileExt;
++            let mut text = [0u8; 512];
++            let n = stat.read_at(&mut text, 0).ok()?;
++            let close = text[..n].iter().rposition(|&b| b == b')')?;
++            Some(text.get(close + 2) == Some(&b'R'))
++        };
++        // A clock read is a system call, so a thread on a CPU has run between
++        // two of them; a waiting one has not.
++        move || Some(cpu_time()? < cpu_time()? || alone && runnable()?)
+     };
+-    // A clock read is a system call, so a thread on a CPU has run between
+-    // two of them; a waiting one has not.
+-    let running = move || Some(cpu_time()? < cpu_time()? || alone && runnable()?);
++    // macOS has no other thread's CPU clock and no /proc: the Mach
++    // scheduler says whether the thread is on a processor.
++    #[cfg(target_os = "macos")]
++    let running = {
++        let thread = sys::MachThread::this();
++        move || thread.running()
++    };
+     running().ok_or_else(|| io::Error::other("unreadable thread CPU clock"))?;
+     let (stop, stopped) = std::sync::mpsc::channel::<()>();
+     let period = Duration::from_nanos(interval.max(100_000));
+--- a/crates/romacs-vm/src/host/sys.rs
++++ b/crates/romacs-vm/src/host/sys.rs
+@@ -210,6 +210,33 @@
+     Ok((part(usage.ru_utime), part(usage.ru_stime)))
+ }
+ 
++/// The calling thread's Mach port, whose scheduler state any thread can
++/// read (macOS has no pthread_getcpuclockid).
++#[cfg(target_os = "macos")]
++#[derive(Clone, Copy)]
++pub(super) struct MachThread(libc::mach_port_t);
++
++#[cfg(target_os = "macos")]
++impl MachThread {
++    pub(super) fn this() -> Self {
++        // SAFETY: pthread_self is the calling thread; the port names it for as long as it lives.
++        Self(unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) })
++    }
++
++    /// Whether the thread is on a processor now; None once it is gone.
++    pub(super) fn running(self) -> Option<bool> {
++        let mut info = std::mem::MaybeUninit::<libc::thread_basic_info>::zeroed();
++        let mut count = libc::THREAD_BASIC_INFO_COUNT;
++        // UNSAFE(thread_info is Mach's only reader of another thread's state)
++        // SAFETY: INFO has room for COUNT integers, the size THREAD_BASIC_INFO fills.
++        let status = unsafe {
++            libc::thread_info(self.0, libc::THREAD_BASIC_INFO as libc::thread_flavor_t, info.as_mut_ptr().cast(), &mut count)
++        };
++        // SAFETY: thread_info filled INFO when it returned KERN_SUCCESS.
++        (status == libc::KERN_SUCCESS).then(|| unsafe { info.assume_init() }.run_state == libc::TH_STATE_RUNNING)
++    }
++}
++
+ /// The CPU-time clock of the thread that made it, readable from any thread
+ /// (pthread_getcpuclockid).
+ #[derive(Clone, Copy)]

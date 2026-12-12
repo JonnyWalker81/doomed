@@ -1,0 +1,99 @@
+{
+ "system": {
+  "date": "2026-12-11T05:32:44",
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cpus": 12,
+  "python": "3.14.10",
+  "nvim": "NVIM v0.12.6",
+  "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
+  "nvim_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
+  "emacs": "GNU Emacs 31.2",
+  "neomacs_binary": "/Users/phantom/Repositories/neomacs/target/release/neomacs",
+  "neomacs_sha256": "e0300e7b4e53ca78",
+  "loadavg": [
+   4.1103515625,
+   4.92626953125,
+   5.7001953125
+  ],
+  "term": "xterm-256color 120x40",
+  "pace_ms": 120.0,
+  "idle": {
+   "window_s": 1.0,
+   "cpu_ms": 20.0,
+   "timeout_s": 90.0
+  }
+ },
+ "corpus": {
+  "src": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/src40k.rs",
+   "lines": 40000,
+   "bytes": 3019340,
+   "sha256": "1c208e8b0a187fea2439acc31675d8e0950e7111e5389feca4e90ac78f79faf4",
+   "foo_lines": 11861,
+   "foo_occurrences": 11861,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L040000"
+  },
+  "big": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/big15mb.txt",
+   "lines": 199023,
+   "bytes": 15000056,
+   "sha256": "fb6407e7ba462870fa1a095e52cfa011248b168bf99b7e1bd34fb21ac7124cb1",
+   "foo_lines": 59009,
+   "foo_occurrences": 59009,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L199023"
+  },
+  "mid": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/src8k.rs",
+   "lines": 8000,
+   "bytes": 603961,
+   "sha256": "6cc9b483c918277c33da57786da7dd962694863f4ac98658c7bc9e8947d0338b",
+   "foo_lines": 2377,
+   "foo_occurrences": 2377,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L008000"
+  }
+ },
+ "windows": {
+  "event_capture_quiet_ms": 60.0,
+  "event_headline_ms": 20.0,
+  "event_sweep_ms": [
+   5.0,
+   10.0,
+   20.0,
+   30.0,
+   50.0
+  ]
+ },
+ "scenarios": {},
+ "raw": {},
+ "floor": {
+  "spawn_echo_first_byte_ms": {
+   "n": 40,
+   "median": 2.5394789408892393,
+   "p90": 2.7760380879044533,
+   "min": 2.1982500329613686,
+   "max": 3.915000008419156
+  },
+  "cat_roundtrip_first_byte_ms": {
+   "n": 300,
+   "median": 0.16702146967872977,
+   "p90": 0.20849218126386404,
+   "min": 0.07166608702391386,
+   "max": 2.9924579430371523
+  },
+  "cat_roundtrip_last_byte_ms": {
+   "n": 300,
+   "median": 0.16702146967872977,
+   "p90": 0.20849218126386404,
+   "min": 0.07166608702391386,
+   "max": 2.9924579430371523
+  },
+  "n_starts": 40,
+  "n_keys": 300
+ }
+}

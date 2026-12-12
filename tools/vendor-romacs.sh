@@ -45,10 +45,12 @@ python3 -I "$tools/trim-romacs-workspace.py" "$dst"
 # macOS port, then the terminal frontend's (cell painting, terminal
 # identity), then what Doom needs of the VM and its Lisp
 # (tools/doom-batch.py measures it), then world images on macOS (startup
-# from a mapped heap). A failed apply means upstream moved under it: port
+# from a mapped heap), then the typing path's speed (romacs-perf.patch: the
+# native `thing-at-point-looking-at' scan, regex point bounds, GNU's
+# input_was_pending redisplay rule). A failed apply means upstream moved under it: port
 # the rejects, then regenerate that patch against the tree the ones before
 # it leave.
-for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch; do
+for p in romacs-macos.patch romacs-tty.patch romacs-doom.patch romacs-world-macos.patch romacs-perf.patch; do
   [ -s "$tools/$p" ] && patch -s -d "$dst" -p1 --forward < "$tools/$p"
 done
 # GNU libraries romacs dropped that Doom's packages require, copied from

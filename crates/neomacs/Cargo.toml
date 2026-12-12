@@ -13,3 +13,6 @@ romacs-display-protocol = { path = "../../vendor/romacs/crates/romacs-display-pr
 romacs-core = { path = "../../vendor/romacs/crates/romacs-core" }
 libc = "0.2"
 rustc-hash = "2"
+
+[dev-dependencies]
+romacs-regex = { path = "../../vendor/romacs/crates/romacs-regex" }

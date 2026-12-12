@@ -194,8 +194,28 @@ pub(super) struct DisplayState {
     trigger: display_trigger::TriggerLists,
     /// It read a string's characters and properties (`Vm::note_string').
     pub(crate) read_strings: bool,
+    /// The strings it read, by object index, and whether it read one it
+    /// could not name (then any string's write counts).
+    #[snapshot(fresh)]
+    pub(crate) read_string_indices: Vec<usize>,
+    pub(crate) read_strings_unknown: bool,
+    /// The latest string writes, oldest first: the count of writes after
+    /// each and the string's object index (`usize::MAX` when not known).
+    #[snapshot(fresh)]
+    string_log: std::collections::VecDeque<(u64, usize)>,
     /// What redisplay did, counted (`romacs--display-stats`).
     pub(super) stats: crate::display_stats::DisplayStats,
+    /// The latest overlay changes, oldest first: the revision a buffer's
+    /// overlays had before and after each, and the bytes it touched
+    /// (`Vm::overlay_buffer_changed`). What lets a window carry the rows
+    /// of its last conversion past an overlay change elsewhere
+    /// (`Vm::overlays_changed_since`).
+    #[snapshot(fresh)]
+    pub(crate) overlay_log: std::collections::VecDeque<OverlayChange>,
+    /// Per window id, the rows its last publication was converted in,
+    /// carried to its next full redisplay (`Vm::carry_walk`).
+    #[snapshot(fresh)]
+    carried: std::collections::BTreeMap<u64, shown_rows::Carried>,
     /// Per window id, the causes the reuse check has told of it
     /// (`Vm::check_reuse`), a bit each.
     check_told: std::collections::BTreeMap<u64, u16>,
@@ -418,9 +438,71 @@ impl DisplayState {
             read_unknown: false,
             trigger: Default::default(),
             read_strings: false,
+            read_string_indices: vec![],
+            read_strings_unknown: false,
+            string_log: std::collections::VecDeque::new(),
             stats: crate::display_stats::DisplayStats::default(),
+            overlay_log: std::collections::VecDeque::new(),
+            carried: std::collections::BTreeMap::new(),
             check_told: std::collections::BTreeMap::new(),
         }
+    }
+}
+
+/// One overlay change (`DisplayState::overlay_log`): the revisions its
+/// buffer's overlays went from and to, and the bytes it touched, every
+/// byte when not known.
+#[derive(Clone, Copy, Debug, romacs_snapshot::Snapshot)]
+pub(crate) struct OverlayChange {
+    pub(crate) before: u64,
+    pub(crate) after: u64,
+    pub(crate) bytes: (usize, usize),
+}
+/// The most overlay changes the log holds.
+const OVERLAY_LOG: usize = 256;
+/// The most string writes the log holds.
+const STRING_LOG: usize = 256;
+
+impl DisplayState {
+    /// A string was written in place: its characters or its properties.
+    /// INDEX is its object index, when known.
+    pub(crate) fn string_written(&mut self, index: Option<usize>) {
+        self.string_writes += 1;
+        if self.string_log.len() == STRING_LOG { self.string_log.pop_front(); }
+        self.string_log.push_back((self.string_writes, index.unwrap_or(usize::MAX)));
+    }
+    /// Whether none of the strings INDICES (sorted) was written since the
+    /// writes numbered AT, as far as the log holds every write since.
+    pub(crate) fn strings_unwritten_since(&self, at: u64, indices: &[usize]) -> bool {
+        if at == self.string_writes { return true; }
+        if self.string_log.front().is_none_or(|&(first, _)| first > at + 1) { return false; }
+        self.string_log.iter().filter(|&&(n, _)| n > at).all(|&(_, i)| i != usize::MAX && indices.binary_search(&i).is_err())
+    }
+}
+
+impl Vm {
+    /// Note that BUFFER's overlays went from revision BEFORE to AFTER,
+    /// touching BYTES (every byte when None).
+    pub(crate) fn log_overlay_change(&mut self, before: u64, after: u64, bytes: Option<(usize, usize)>) {
+        let log = &mut self.display_state.overlay_log;
+        if log.len() == OVERLAY_LOG { log.pop_front(); }
+        log.push_back(OverlayChange { before, after, bytes: bytes.unwrap_or((0, usize::MAX)) });
+    }
+    /// The bytes the changes to a buffer's overlays since revision FROM
+    /// through revision TO touched, when the log holds each of them; None
+    /// when it does not, or FROM names no shown state.
+    pub(crate) fn overlays_changed_since(&self, from: u64, to: u64) -> Option<Vec<(usize, usize)>> {
+        if from == to { return Some(vec![]); }
+        if from == 0 { return None; }
+        let mut at = from;
+        let mut touched = vec![];
+        for change in self.display_state.overlay_log.iter().filter(|c| c.before >= from) {
+            if change.before != at { continue; }
+            touched.push(change.bytes);
+            at = change.after;
+            if at == to { return Some(touched); }
+        }
+        None
     }
 }
 

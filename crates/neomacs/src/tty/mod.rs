@@ -150,4 +150,8 @@ fn report_stats(stats: &Stats, start: Instant) {
     eprintln!("neomacs-stats booted_ms={:.1} started_ms={:.1} first_paint_ms={:.1} paints={} layout_ms={:.3} render_ms={:.3} snapshot_ms={:.3} bytes={} keys={} key_to_paint_ms_p50={:.3} p90={:.3} max={:.3}",
         stats.booted.map_or(f64::NAN, ms), stats.started.map_or(f64::NAN, ms), first.map_or(f64::NAN, ms),
         stats.paints, ms(stats.layout), ms(stats.render), ms(stats.snapshot), stats.bytes, stats.keys, at(0.5), at(0.9), at(1.0));
+    // The snapshot's parts, summed over the session (romacs_vm::phase_times).
+    let mut phases: Vec<String> = romacs_vm::phase_times().iter().map(|(name, time)| format!("{name}_ms={:.3}", ms(*time))).collect();
+    phases.extend(romacs_vm::tallies().iter().map(|(name, n)| format!("{name}={n}")));
+    eprintln!("neomacs-phases {}", phases.join(" "));
 }

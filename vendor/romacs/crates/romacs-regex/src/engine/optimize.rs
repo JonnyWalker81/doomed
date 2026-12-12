@@ -68,6 +68,69 @@ pub fn pattern_max_match_chars(pattern: &CompiledPattern) -> Option<usize> {
     Some(total)
 }
 
+/// Whether PATTERN reads point (`\=`): only then can two searches that
+/// start at the same place with point elsewhere disagree. True when its
+/// bytecode cannot be walked.
+pub fn pattern_reads_point(pattern: &CompiledPattern) -> bool {
+    let bytecode = &pattern.buffer;
+    let mut pc = 0usize;
+    while pc < bytecode.len() {
+        match RegexOp::from_byte(bytecode[pc]) {
+            Some(RegexOp::AtDot) | None => return true,
+            Some(_) => {}
+        }
+        match opcode_len(bytecode, pc) {
+            Some(len) if len > 0 => pc += len,
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// When every match of PATTERN ends where its last `\=` matched, the most
+/// characters such a match holds ([`pattern_max_match_chars`]): a match
+/// that has to end at point starts at most that many characters before
+/// it, so a backward search tries no earlier start (`looking-back` with
+/// no limit). None when a path can end without passing that `\=` last,
+/// or no bound is known.
+pub fn point_terminal_max_chars(pattern: &CompiledPattern) -> Option<usize> {
+    let bytecode = &pattern.buffer;
+    let ops = || {
+        let mut pc = 0usize;
+        std::iter::from_fn(move || {
+            if pc >= bytecode.len() {
+                return None;
+            }
+            let at = pc;
+            let op = RegexOp::from_byte(bytecode[pc]);
+            pc = opcode_len(bytecode, pc).filter(|&len| len > 0).map_or(usize::MAX, |len| pc + len);
+            Some(op.filter(|_| pc != usize::MAX).map(|op| (at, op)))
+        })
+    };
+    // The last opcode that does anything, past group ends and no-ops.
+    let mut last = None;
+    for op in ops() {
+        let (pc, op) = op?;
+        if !matches!(op, RegexOp::Succeed | RegexOp::NoOp | RegexOp::StopMemory) {
+            last = Some((pc, op));
+        }
+    }
+    let (dot, last) = last?;
+    if last != RegexOp::AtDot {
+        return None;
+    }
+    // A jump landing past the `\=` ends a match without it.
+    for op in ops() {
+        let (pc, op) = op?;
+        let jumps = matches!(op, RegexOp::Jump | RegexOp::OnFailureJump | RegexOp::OnFailureKeepStringJump
+            | RegexOp::OnFailureJumpLoop | RegexOp::OnFailureJumpNastyloop | RegexOp::OnFailureJumpSmart);
+        if jumps && (pc as i64) + 3 + i64::from(extract_number(bytecode, pc + 1)) > dot as i64 {
+            return None;
+        }
+    }
+    pattern_max_match_chars(pattern)
+}
+
 /// Is `[start, end)` exactly one character-matching opcode?  GNU
 /// `skip_one_char (laststart) == b` (regex-emacs.c:1928): the compiler
 /// splits trailing multi-char `exactn`s before postfix operators, so a

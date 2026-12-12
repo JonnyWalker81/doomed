@@ -8,6 +8,16 @@ fn match_data_translate(cx, n: Value) {
     Ok(Value::NIL)
 }}
 
+// Run at most BUDGET rounds of `thing-at-point-looking-at''s search loop
+// from point for REGEXP, bounded by BOUND (nil: the accessible end), until a
+// match ends at or after OLD. Value: t when one did, nil when a search
+// failed, `more' with point where the next round starts. The match data are
+// the last match's.
+defsubr! { name = "romacs--looking-at-scan", gnu = "thingatpt.el:666", effect = Global,
+fn looking_at_scan(cx, regexp: Value, bound: Value, old: Value, budget: Value) {
+    cx.looking_at_scan(regexp, bound, old, budget)
+}}
+
 fn fixnum(n: i64) -> Value { Value::integer(n).expect("buffer position") }
 
 // A buffer replacement is replace_range with its hooks, undo and match-data

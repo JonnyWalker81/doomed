@@ -14,6 +14,20 @@
               (lambda (&rest _) (message "doom-sandbox: skipped %s" name) nil)
               '((name . doom-sandbox))))
 
+;; tools/bench/bench.py: no language server.  The config's `+lsp' modules
+;; would start rust-analyzer on the benchmark's .rs file; the Neovim side
+;; is held back the same way.
+(when (getenv "DOOM_TTY_NO_LSP")
+  (dolist (name '(lsp! lsp lsp-deferred))
+    (advice-add name :override
+                (lambda (&rest _) (message "doom-sandbox: skipped %s" name) nil)
+                '((name . doom-sandbox)))))
+
+;; This file shadows the `site-start' the editor would load otherwise
+;; (nix's, under GNU here): that one loads after the guards.
+(let ((load-path (remove (directory-file-name (file-name-directory load-file-name)) load-path)))
+  (load "site-start" t t))
+
 ;; tools/tty-check/doom_check.py's planted config error: the user's
 ;; config.el signals as it finishes loading, as a broken config would, and
 ;; the session must go on as GNU+Doom's does.  Doom loads it by DOOMDIR's

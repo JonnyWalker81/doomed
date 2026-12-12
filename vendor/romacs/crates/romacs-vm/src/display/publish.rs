@@ -1,6 +1,6 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
-use super::{Bands, Graph, ShownText, shown_rows};
+use super::{Bands, Graph, ShownText, redisplay::Pass, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use romacs_face::BoundedDatum;
 use romacs_layout_input::{BandStretches, Face, FaceHandle, TextSlice, WindowSnapshot};
@@ -207,6 +207,10 @@ pub(super) struct Shown {
     /// The in-place writes to strings (`DisplayState::string_writes') when
     /// it showed one, before, after or in place of text.
     pub(super) strings: Option<u64>,
+    /// The strings it showed, by object index (sorted), when it could name
+    /// each: a write to another string since STRINGS changes nothing it
+    /// shows (`DisplayState::strings_unwritten_since').
+    pub(super) string_ids: Option<Vec<usize>>,
     /// The image cache's removals (`ImageCache::removals') when it showed
     /// an image or its placeholder: a flushed image is decoded again.
     pub(super) images: Option<u64>,
@@ -244,9 +248,9 @@ impl Vm {
         width: u32,
         height: u32,
     ) -> Result<WindowSnapshot> {
-        match self.reuse_shown(root, slot, width, height)? {
+        match crate::display_stats::timed(crate::display_stats::Phase::Reuse, || self.reuse_shown(root, slot, width, height))? {
             Some(snapshot) => {
-                self.display_state.stats.reused += 1;
+                self.display_state.stats.reused += 1; crate::display_stats::tally(crate::display_stats::Tally::Reused);
                 self.check_reuse(self.var(root), height, &snapshot);
                 Ok(self.publish_window(snapshot))
             }
@@ -262,6 +266,15 @@ impl Vm {
         self.display_state.read.clear();
         self.display_state.read_unknown = false;
         self.display_state.read_strings = false;
+        self.display_state.read_string_indices.clear();
+        self.display_state.read_strings_unknown = false;
+        // The rows its last publication read, where they stand (`carried_walk`).
+        let had = self.display_state.carried.contains_key(&id);
+        match self.carried_walk(self.var(root))? {
+            Some(walk) => { crate::display_stats::tally(crate::display_stats::Tally::Carried); self.display_state.walks.insert(id, walk); }
+            None if had => crate::display_stats::tally(crate::display_stats::Tally::Dropped),
+            None => {}
+        }
         let built = self.rebuild_window(root, slot, width, height);
         self.display_state.walks.remove(&id);
         self.display_state.converting = outer;
@@ -271,16 +284,37 @@ impl Vm {
     /// text fontified and read, its bands expanded, and the record made
     /// that the next redisplay reuses it by.
     fn rebuild_window(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<WindowSnapshot> {
-        self.display_state.stats.rebuilt += 1;
-        let bands = self.redisplay_and_build_mode_line(root, slot, height, true)?;
+        self.display_state.stats.rebuilt += 1; crate::display_stats::tally(crate::display_stats::Tally::Rebuilt);
+        // GNU's redisplay_window: point kept visible and the text laid
+        // out, then the mode lines (display_mode_lines), whose Lisp comes
+        // after the text, so the rows the layout converted serve the
+        // publication too (`shown_rows').
+        self.redisplay_and_build_mode_line(root, slot, height, Pass::Layout)?;
+        let w = self.window(self.var(root))?;
+        if !w.live() { return Err("window deleted during snapshot".into()); }
+        self.set_var(slot, w.buffer);
+        let (mut shown, mut elements) = self.window_text_published(root, height)?;
+        // What the text read, as it read it: the bands' Lisp may change it in place.
+        let before = self.shown_key(self.var(root), width, height)?;
+        let mut reads = self.reads_of(&before, shown.images.iter().any(|image| image.surface == 0));
+        let invalidations = self.display_state.invalidations;
+        let bands = self.redisplay_and_build_mode_line(root, slot, height, Pass::Bands)?;
+        let window = self.var(root);
+        let w = self.window(window)?;
+        if !w.live() { return Err("window deleted during snapshot".into()); }
+        self.set_var(slot, w.buffer);
+        // The bands' Lisp changed what the window shows, or collected and
+        // moved what its conversion noted: the text is converted again.
+        if self.display_state.invalidations != invalidations || self.shown_key(window, width, height)? != before {
+            (shown, elements) = self.window_text_published(root, height)?;
+            let key = self.shown_key(self.var(root), width, height)?;
+            reads = self.reads_of(&key, shown.images.iter().any(|image| image.surface == 0));
+        }
         let window = self.var(root);
         let band_face = self.mode_line_face_name(window)?;
         let header_face = self.header_line_face_name(window)?;
         let w = self.window(window)?;
-        if !w.live() { return Err("window deleted during snapshot".into()); }
         let (id, buffer, mini, view_generation) = (w.id, w.buffer, w.mini, w.shows);
-        self.set_var(slot, buffer);
-        let mut shown = self.window_text(window, height, None)?;
         // The mini-window shows its overlay strings (icomplete's candidates).
         let segments = if mini { self.splice_mini_window(window, buffer, &mut shown)? } else { shown.segments.take() };
         self.display_state.bases.insert(id, shown.base);
@@ -300,10 +334,23 @@ impl Vm {
         let snapshot = self.publish_window(snapshot);
         let point = self.window_point_value(window)?.as_integer()?;
         let key = self.shown_key(window, width, height)?;
-        let (read, strings, images) = self.reads_of(&key, &snapshot);
+        // The string writes and image removals are counted from after the
+        // bands, whose Lisp makes strings (`propertize') at every
+        // expansion: as GNU's mode lines come after the text, what they
+        // change in place shows when the text is redisplayed for its own
+        // reasons. Lists the text read are compared as it read them.
+        let (read, strings, images) = reads;
+        let strings = strings.map(|_| self.display_state.string_writes);
+        let images = images.map(|_| self.images.removals());
+        let string_ids = (!self.display_state.read_strings_unknown).then(|| {
+            let mut ids = std::mem::take(&mut self.display_state.read_string_indices);
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        });
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
-        self.display_state.shown.insert(id, Shown { view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        self.display_state.shown.insert(id, Shown { view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, string_ids, images, elements: marks.and(elements) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
     }
@@ -502,8 +549,13 @@ impl Vm {
     /// Note that a window's conversion showed a string: the window is reused
     /// only until some string is written in place. A window that shows none
     /// is reused whatever other code writes.
-    pub(crate) fn note_string(&mut self) {
-        if self.display_state.converting.is_some() { self.display_state.read_strings = true; }
+    pub(crate) fn note_string(&mut self, string: Option<Value>) {
+        if self.display_state.converting.is_none() { return; }
+        self.display_state.read_strings = true;
+        match string.and_then(Value::object_index_if) {
+            Some(index) => self.display_state.read_string_indices.push(index),
+            None => self.display_state.read_strings_unknown = true,
+        }
     }
     /// VALUE, a list or a vector of glyphs, as data: none where it is too
     /// large or holds what no copy compares.
@@ -530,16 +582,28 @@ impl Vm {
     /// What the conversion that published SNAPSHOT under KEY read that changes
     /// in place: copies of its lists (`read_copies'), and the string writes and
     /// image removals so far where it showed a string or an image.
-    fn reads_of(&mut self, key: &ShownKey, snapshot: &WindowSnapshot) -> (Option<Vec<(Value, BoundedDatum)>>, Option<u64>, Option<u64>) {
+    fn reads_of(&mut self, key: &ShownKey, placeholders: bool) -> (Option<Vec<(Value, BoundedDatum)>>, Option<u64>, Option<u64>) {
         let strings = self.display_state.read_strings.then_some(self.display_state.string_writes);
-        let images = snapshot.images.iter().any(|image| image.surface == 0).then(|| self.images.removals());
+        let images = placeholders.then(|| self.images.removals());
         (self.read_copies(key), strings, images)
+    }
+    /// The window in ROOT's text for its publication (`window_text`), and
+    /// where its elements show the buffer's positions, from the walk it
+    /// was read from: later questions (the bands' Lisp's) keep others.
+    fn window_text_published(&mut self, root: usize, height: u32) -> Result<(ShownText, Option<shown_rows::Elements>)> {
+        let window = self.var(root);
+        let shown = crate::display_stats::timed(crate::display_stats::Phase::Text, || self.window_text(window, height, None))?;
+        let id = self.window(window)?.id;
+        let elements = shown.marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published)));
+        self.carry_walk(window, shown.range.clone())?;
+        Ok((shown, elements))
     }
     /// What the window's last conversion read in lists, vectors and strings
     /// is as it was. Their values are not rooted: a collection that could have moved
     /// or freed one moved the key (`ShownKey::collections').
     pub(crate) fn read_as_published(&self, id: u64) -> bool {
-        self.display_state.shown.get(&id).is_some_and(|shown| shown.strings.is_none_or(|writes| writes == self.display_state.string_writes)
+        self.display_state.shown.get(&id).is_some_and(|shown| shown.strings.is_none_or(|writes| writes == self.display_state.string_writes
+                || shown.string_ids.as_ref().is_some_and(|ids| self.display_state.strings_unwritten_since(writes, ids)))
             && shown.images.is_none_or(|removals| removals == self.images.removals())
             && shown.read.as_ref().is_some_and(|read| read.iter().all(|(value, copy)| self.read_copy(*value).as_ref() == Some(copy))))
     }
@@ -553,7 +617,7 @@ impl Vm {
         let window = self.var(root);
         let w = self.window(window)?;
         let (id, mini, forced, cursor_off) = (w.id, w.mini, w.force_start, w.cursor_off);
-        if forced || !self.display_state.previous.contains_key(&id) {
+        if forced || !self.display_state.previous.contains_key(&id) || !shown_rows::display_caches() {
             return Ok(None);
         }
         let Some(shown_point) = self.display_state.shown.get(&id).map(|s| s.point) else {
@@ -614,7 +678,7 @@ impl Vm {
         // Face and font changes, `force-window-update' and new faces advance
         // the display version and drop the records this reuse rests on.
         let version = self.display_state.version;
-        let bands = self.redisplay_and_build_mode_line(root, slot, height, false)?;
+        let bands = self.redisplay_and_build_mode_line(root, slot, height, Pass::Bands)?;
         // The band's Lisp may have changed what the window shows, or
         // collected and moved the window: only ROOT's traced copy is current.
         if self.gc.stats.collections != key.collections || self.display_state.version != version

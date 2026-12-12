@@ -1,0 +1,1301 @@
+diff --color -ruN --exclude target preperf/crates/romacs-regex/src/engine/optimize.rs cur/crates/romacs-regex/src/engine/optimize.rs
+--- preperf/crates/romacs-regex/src/engine/optimize.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-regex/src/engine/optimize.rs	2026-12-11 08:34:18
+@@ -68,6 +68,25 @@
+     Some(total)
+ }
+ 
++/// Whether PATTERN reads point (`\=`): only then can two searches that
++/// start at the same place with point elsewhere disagree. True when its
++/// bytecode cannot be walked.
++pub fn pattern_reads_point(pattern: &CompiledPattern) -> bool {
++    let bytecode = &pattern.buffer;
++    let mut pc = 0usize;
++    while pc < bytecode.len() {
++        match RegexOp::from_byte(bytecode[pc]) {
++            Some(RegexOp::AtDot) | None => return true,
++            Some(_) => {}
++        }
++        match opcode_len(bytecode, pc) {
++            Some(len) if len > 0 => pc += len,
++            _ => return true,
++        }
++    }
++    false
++}
++
+ /// When every match of PATTERN ends where its last `\=` matched, the most
+ /// characters such a match holds ([`pattern_max_match_chars`]): a match
+ /// that has to end at point starts at most that many characters before
+@@ -76,20 +95,33 @@
+ /// or no bound is known.
+ pub fn point_terminal_max_chars(pattern: &CompiledPattern) -> Option<usize> {
+     let bytecode = &pattern.buffer;
+-    let mut ops = Vec::new();
+-    let mut pc = 0usize;
+-    while pc < bytecode.len() {
+-        let op = RegexOp::from_byte(bytecode[pc])?;
+-        ops.push((pc, op));
+-        pc += opcode_len(bytecode, pc).filter(|&len| len > 0)?;
+-    }
++    let ops = || {
++        let mut pc = 0usize;
++        std::iter::from_fn(move || {
++            if pc >= bytecode.len() {
++                return None;
++            }
++            let at = pc;
++            let op = RegexOp::from_byte(bytecode[pc]);
++            pc = opcode_len(bytecode, pc).filter(|&len| len > 0).map_or(usize::MAX, |len| pc + len);
++            Some(op.filter(|_| pc != usize::MAX).map(|op| (at, op)))
++        })
++    };
+     // The last opcode that does anything, past group ends and no-ops.
+-    let &(dot, last) = ops.iter().rev().find(|(_, op)| !matches!(op, RegexOp::Succeed | RegexOp::NoOp | RegexOp::StopMemory))?;
++    let mut last = None;
++    for op in ops() {
++        let (pc, op) = op?;
++        if !matches!(op, RegexOp::Succeed | RegexOp::NoOp | RegexOp::StopMemory) {
++            last = Some((pc, op));
++        }
++    }
++    let (dot, last) = last?;
+     if last != RegexOp::AtDot {
+         return None;
+     }
+     // A jump landing past the `\=` ends a match without it.
+-    for &(pc, op) in &ops {
++    for op in ops() {
++        let (pc, op) = op?;
+         let jumps = matches!(op, RegexOp::Jump | RegexOp::OnFailureJump | RegexOp::OnFailureKeepStringJump
+             | RegexOp::OnFailureJumpLoop | RegexOp::OnFailureJumpNastyloop | RegexOp::OnFailureJumpSmart);
+         if jumps && (pc as i64) + 3 + i64::from(extract_number(bytecode, pc + 1)) > dot as i64 {
+diff --color -ruN --exclude target preperf/crates/romacs-regex/src/lib.rs cur/crates/romacs-regex/src/lib.rs
+--- preperf/crates/romacs-regex/src/lib.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-regex/src/lib.rs	2026-12-11 08:34:18
+@@ -75,7 +75,7 @@
+ // Match.
+ pub use engine::matcher::fail::{MATCHER_OVERFLOW_MESSAGE, take_matcher_overflow};
+ pub use engine::matcher::{HorizonMatch, re_match, re_match_horizon};
+-pub use engine::optimize::{pattern_max_match_chars, point_terminal_max_chars};
++pub use engine::optimize::{pattern_max_match_chars, pattern_reads_point, point_terminal_max_chars};
+ pub use engine::line_local::pattern_is_line_local;
+ pub use engine::search::{HorizonSearch, re_search, re_search_horizon};
+ // Host boundary: syntax and case.
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/annotation_primitives.rs cur/crates/romacs-vm/src/annotation_primitives.rs
+--- preperf/crates/romacs-vm/src/annotation_primitives.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-vm/src/annotation_primitives.rs	2026-12-11 13:57:09
+@@ -443,15 +443,34 @@
+     /// (`overlay_order::compare_overlays`), so making, moving or deleting
+     /// it can change which face shows.
+     pub(crate) fn overlay_changed(&mut self, overlay: Value) -> Result<()> {
++        self.overlay_changed_from(overlay, None)
++    }
++    /// OVERLAY changed (`overlay_changed`), from bytes OLD when it moved.
++    fn overlay_changed_from(&mut self, overlay: Value, old: Option<(u32, u32)>) -> Result<()> {
+         let o = self.overlay(overlay)?;
+-        if o.buffer != Value::NIL { self.overlay_buffer_changed(o.buffer); }
++        if o.buffer == Value::NIL { return Ok(()); }
++        let buffer = o.buffer;
++        // An overlay shows its strings at its ends: both are touched.
++        let bytes = match (self.overlay_range(overlay).ok().flatten(), old) {
++            (Some((s, e)), Some((os, oe))) => Some((s.min(os) as usize, e.max(oe) as usize)),
++            (Some((s, e)), None) => Some((s as usize, e as usize)),
++            _ => None,
++        };
++        self.overlay_buffer_changed_in(buffer, bytes);
+         Ok(())
+     }
+     pub(crate) fn overlay_buffer_changed(&mut self, buffer: Value) {
++        self.overlay_buffer_changed_in(buffer, None);
++    }
++    /// BUFFER's overlays changed over BYTES (every byte when None).
++    fn overlay_buffer_changed_in(&mut self, buffer: Value, bytes: Option<(usize, usize)>) {
+         self.display_state.overlays += 1;
+         let revision = self.display_state.overlays;
+         // A buffer with no store yet (unibyte, never shown) shows nothing.
+-        if let Ok(store) = self.overlay_store_mut(buffer) { store.overlay_revision = revision; }
++        let Ok(store) = self.overlay_store_mut(buffer) else { return };
++        let before = store.overlay_revision;
++        store.overlay_revision = revision;
++        self.log_overlay_change(before, revision, bytes);
+     }
+     pub(crate) fn overlay_range(&self, v: Value) -> Result<Option<(u32, u32)>> {
+         let o = self.overlay(v)?;
+@@ -557,7 +576,7 @@
+             if old.is_none_or(|(old_start, _)| old_start != start) {
+                 self.note_overlay_insertion(buffer, v)?;
+             }
+-            self.overlay_changed(v)?;
++            self.overlay_changed_from(v, old)?;
+         }
+         if decorated && start == end {
+             let evaporate = self.intern("evaporate");
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/buffer.rs cur/crates/romacs-vm/src/buffer.rs
+--- preperf/crates/romacs-vm/src/buffer.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/buffer.rs	2026-12-11 14:08:48
+@@ -2264,7 +2264,7 @@
+         if is_buffer {
+             self.display_state.version += 1;
+         } else {
+-            self.display_state.string_writes += 1;
++            self.display_state.string_written(Some(index));
+         }
+         Ok(())
+     }
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/data.rs cur/crates/romacs-vm/src/data.rs
+--- preperf/crates/romacs-vm/src/data.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/data.rs	2026-12-11 14:08:48
+@@ -965,7 +965,7 @@
+             Object::Bytes(bytes) => {
+                 let Some(octet) = value.integer_value().and_then(|c| u8::try_from(c).ok()) else { return false };
+                 let Some(byte) = bytes.get_mut(at) else { return false };
+-                *byte = octet; self.display_state.string_writes += 1; true
++                *byte = octet; self.display_state.string_written(Some(i)); true
+             }
+             slot @ (Object::String(_) | Object::RawString(_)) => {
+                 let Some(code) = string_write_code(value) else { return false };
+@@ -976,7 +976,7 @@
+                     if (old ^ octet) >= 128 { s.refresh_encoding_flags(u32::from(old), code); slot.reclassify_string(); }
+                     true
+                 } else { aset_string_slow(slot, at, code) };
+-                if ok { self.display_state.string_writes += 1; }
++                if ok { self.display_state.string_written(Some(i)); }
+                 ok
+             }
+             Object::CharTable(_) => self.aset_char_table(i, at, value),
+@@ -1611,7 +1611,7 @@
+                         if index >= s.len() { return Err("index out of range".into()); }
+                         let code = string_write_code(value).ok_or("character required")?;
+                         s.set_code(coordinates::CharOffset(index), code)?;
+-                        self.display_state.string_writes += 1;
++                        self.display_state.string_written(Some(object));
+                     }
+                     Object::BoolVector(v) => {
+                         if index >= v.len { return Err("index out of range".into()); }
+@@ -1629,7 +1629,7 @@
+                         let octet = u8::try_from(code)
+                             .map_err(|_| "Attempt to store non-byte value into unibyte string")?;
+                         *v.get_mut(index).ok_or("index out of range")? = octet;
+-                        self.display_state.string_writes += 1;
++                        self.display_state.string_written(Some(object));
+                     }
+                     Object::SubCharTable(_)
+                     | Object::Float(_)
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/display/publish.rs cur/crates/romacs-vm/src/display/publish.rs
+--- preperf/crates/romacs-vm/src/display/publish.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/display/publish.rs	2026-12-11 16:29:35
+@@ -1,6 +1,6 @@
+ //! Window publication, shown-window cache keys, invalidation reads,
+ //! shortcut reuse, fresh band refresh, and full window rebuilds.
+-use super::{Bands, Graph, ShownText, shown_rows};
++use super::{Bands, Graph, ShownText, redisplay::Pass, shown_rows};
+ use crate::{Result, Value, Vm, data::Object};
+ use romacs_face::BoundedDatum;
+ use romacs_layout_input::{BandStretches, Face, FaceHandle, TextSlice, WindowSnapshot};
+@@ -207,6 +207,10 @@
+     /// The in-place writes to strings (`DisplayState::string_writes') when
+     /// it showed one, before, after or in place of text.
+     pub(super) strings: Option<u64>,
++    /// The strings it showed, by object index (sorted), when it could name
++    /// each: a write to another string since STRINGS changes nothing it
++    /// shows (`DisplayState::strings_unwritten_since').
++    pub(super) string_ids: Option<Vec<usize>>,
+     /// The image cache's removals (`ImageCache::removals') when it showed
+     /// an image or its placeholder: a flushed image is decoded again.
+     pub(super) images: Option<u64>,
+@@ -244,9 +248,9 @@
+         width: u32,
+         height: u32,
+     ) -> Result<WindowSnapshot> {
+-        match self.reuse_shown(root, slot, width, height)? {
++        match crate::display_stats::timed(crate::display_stats::Phase::Reuse, || self.reuse_shown(root, slot, width, height))? {
+             Some(snapshot) => {
+-                self.display_state.stats.reused += 1;
++                self.display_state.stats.reused += 1; crate::display_stats::tally(crate::display_stats::Tally::Reused);
+                 self.check_reuse(self.var(root), height, &snapshot);
+                 Ok(self.publish_window(snapshot))
+             }
+@@ -262,6 +266,15 @@
+         self.display_state.read.clear();
+         self.display_state.read_unknown = false;
+         self.display_state.read_strings = false;
++        self.display_state.read_string_indices.clear();
++        self.display_state.read_strings_unknown = false;
++        // The rows its last publication read, where they stand (`carried_walk`).
++        let had = self.display_state.carried.contains_key(&id);
++        match self.carried_walk(self.var(root))? {
++            Some(walk) => { crate::display_stats::tally(crate::display_stats::Tally::Carried); self.display_state.walks.insert(id, walk); }
++            None if had => crate::display_stats::tally(crate::display_stats::Tally::Dropped),
++            None => {}
++        }
+         let built = self.rebuild_window(root, slot, width, height);
+         self.display_state.walks.remove(&id);
+         self.display_state.converting = outer;
+@@ -271,16 +284,37 @@
+     /// text fontified and read, its bands expanded, and the record made
+     /// that the next redisplay reuses it by.
+     fn rebuild_window(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<WindowSnapshot> {
+-        self.display_state.stats.rebuilt += 1;
+-        let bands = self.redisplay_and_build_mode_line(root, slot, height, true)?;
++        self.display_state.stats.rebuilt += 1; crate::display_stats::tally(crate::display_stats::Tally::Rebuilt);
++        // GNU's redisplay_window: point kept visible and the text laid
++        // out, then the mode lines (display_mode_lines), whose Lisp comes
++        // after the text, so the rows the layout converted serve the
++        // publication too (`shown_rows').
++        self.redisplay_and_build_mode_line(root, slot, height, Pass::Layout)?;
++        let w = self.window(self.var(root))?;
++        if !w.live() { return Err("window deleted during snapshot".into()); }
++        self.set_var(slot, w.buffer);
++        let (mut shown, mut elements) = self.window_text_published(root, height)?;
++        // What the text read, as it read it: the bands' Lisp may change it in place.
++        let before = self.shown_key(self.var(root), width, height)?;
++        let mut reads = self.reads_of(&before, shown.images.iter().any(|image| image.surface == 0));
++        let invalidations = self.display_state.invalidations;
++        let bands = self.redisplay_and_build_mode_line(root, slot, height, Pass::Bands)?;
+         let window = self.var(root);
++        let w = self.window(window)?;
++        if !w.live() { return Err("window deleted during snapshot".into()); }
++        self.set_var(slot, w.buffer);
++        // The bands' Lisp changed what the window shows, or collected and
++        // moved what its conversion noted: the text is converted again.
++        if self.display_state.invalidations != invalidations || self.shown_key(window, width, height)? != before {
++            (shown, elements) = self.window_text_published(root, height)?;
++            let key = self.shown_key(self.var(root), width, height)?;
++            reads = self.reads_of(&key, shown.images.iter().any(|image| image.surface == 0));
++        }
++        let window = self.var(root);
+         let band_face = self.mode_line_face_name(window)?;
+         let header_face = self.header_line_face_name(window)?;
+         let w = self.window(window)?;
+-        if !w.live() { return Err("window deleted during snapshot".into()); }
+         let (id, buffer, mini, view_generation) = (w.id, w.buffer, w.mini, w.shows);
+-        self.set_var(slot, buffer);
+-        let mut shown = self.window_text(window, height, None)?;
+         // The mini-window shows its overlay strings (icomplete's candidates).
+         let segments = if mini { self.splice_mini_window(window, buffer, &mut shown)? } else { shown.segments.take() };
+         self.display_state.bases.insert(id, shown.base);
+@@ -300,10 +334,23 @@
+         let snapshot = self.publish_window(snapshot);
+         let point = self.window_point_value(window)?.as_integer()?;
+         let key = self.shown_key(window, width, height)?;
+-        let (read, strings, images) = self.reads_of(&key, &snapshot);
++        // The string writes and image removals are counted from after the
++        // bands, whose Lisp makes strings (`propertize') at every
++        // expansion: as GNU's mode lines come after the text, what they
++        // change in place shows when the text is redisplayed for its own
++        // reasons. Lists the text read are compared as it read them.
++        let (read, strings, images) = reads;
++        let strings = strings.map(|_| self.display_state.string_writes);
++        let images = images.map(|_| self.images.removals());
++        let string_ids = (!self.display_state.read_strings_unknown).then(|| {
++            let mut ids = std::mem::take(&mut self.display_state.read_string_indices);
++            ids.sort_unstable();
++            ids.dedup();
++            ids
++        });
+         // The frame on screen names what it named until a frame built with
+         // this snapshot is submitted.
+-        self.display_state.shown.insert(id, Shown { view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
++        self.display_state.shown.insert(id, Shown { view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, string_ids, images, elements: marks.and(elements) });
+         self.display_state.laid.remove(&id);
+         Ok(snapshot)
+     }
+@@ -502,8 +549,13 @@
+     /// Note that a window's conversion showed a string: the window is reused
+     /// only until some string is written in place. A window that shows none
+     /// is reused whatever other code writes.
+-    pub(crate) fn note_string(&mut self) {
+-        if self.display_state.converting.is_some() { self.display_state.read_strings = true; }
++    pub(crate) fn note_string(&mut self, string: Option<Value>) {
++        if self.display_state.converting.is_none() { return; }
++        self.display_state.read_strings = true;
++        match string.and_then(Value::object_index_if) {
++            Some(index) => self.display_state.read_string_indices.push(index),
++            None => self.display_state.read_strings_unknown = true,
++        }
+     }
+     /// VALUE, a list or a vector of glyphs, as data: none where it is too
+     /// large or holds what no copy compares.
+@@ -530,16 +582,28 @@
+     /// What the conversion that published SNAPSHOT under KEY read that changes
+     /// in place: copies of its lists (`read_copies'), and the string writes and
+     /// image removals so far where it showed a string or an image.
+-    fn reads_of(&mut self, key: &ShownKey, snapshot: &WindowSnapshot) -> (Option<Vec<(Value, BoundedDatum)>>, Option<u64>, Option<u64>) {
++    fn reads_of(&mut self, key: &ShownKey, placeholders: bool) -> (Option<Vec<(Value, BoundedDatum)>>, Option<u64>, Option<u64>) {
+         let strings = self.display_state.read_strings.then_some(self.display_state.string_writes);
+-        let images = snapshot.images.iter().any(|image| image.surface == 0).then(|| self.images.removals());
++        let images = placeholders.then(|| self.images.removals());
+         (self.read_copies(key), strings, images)
+     }
++    /// The window in ROOT's text for its publication (`window_text`), and
++    /// where its elements show the buffer's positions, from the walk it
++    /// was read from: later questions (the bands' Lisp's) keep others.
++    fn window_text_published(&mut self, root: usize, height: u32) -> Result<(ShownText, Option<shown_rows::Elements>)> {
++        let window = self.var(root);
++        let shown = crate::display_stats::timed(crate::display_stats::Phase::Text, || self.window_text(window, height, None))?;
++        let id = self.window(window)?.id;
++        let elements = shown.marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published)));
++        self.carry_walk(window, shown.range.clone())?;
++        Ok((shown, elements))
++    }
+     /// What the window's last conversion read in lists, vectors and strings
+     /// is as it was. Their values are not rooted: a collection that could have moved
+     /// or freed one moved the key (`ShownKey::collections').
+     pub(crate) fn read_as_published(&self, id: u64) -> bool {
+-        self.display_state.shown.get(&id).is_some_and(|shown| shown.strings.is_none_or(|writes| writes == self.display_state.string_writes)
++        self.display_state.shown.get(&id).is_some_and(|shown| shown.strings.is_none_or(|writes| writes == self.display_state.string_writes
++                || shown.string_ids.as_ref().is_some_and(|ids| self.display_state.strings_unwritten_since(writes, ids)))
+             && shown.images.is_none_or(|removals| removals == self.images.removals())
+             && shown.read.as_ref().is_some_and(|read| read.iter().all(|(value, copy)| self.read_copy(*value).as_ref() == Some(copy))))
+     }
+@@ -553,7 +617,7 @@
+         let window = self.var(root);
+         let w = self.window(window)?;
+         let (id, mini, forced, cursor_off) = (w.id, w.mini, w.force_start, w.cursor_off);
+-        if forced || !self.display_state.previous.contains_key(&id) {
++        if forced || !self.display_state.previous.contains_key(&id) || !shown_rows::display_caches() {
+             return Ok(None);
+         }
+         let Some(shown_point) = self.display_state.shown.get(&id).map(|s| s.point) else {
+@@ -614,7 +678,7 @@
+         // Face and font changes, `force-window-update' and new faces advance
+         // the display version and drop the records this reuse rests on.
+         let version = self.display_state.version;
+-        let bands = self.redisplay_and_build_mode_line(root, slot, height, false)?;
++        let bands = self.redisplay_and_build_mode_line(root, slot, height, Pass::Bands)?;
+         // The band's Lisp may have changed what the window shows, or
+         // collected and moved the window: only ROOT's traced copy is current.
+         if self.gc.stats.collections != key.collections || self.display_state.version != version
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/display/redisplay.rs cur/crates/romacs-vm/src/display/redisplay.rs
+--- preperf/crates/romacs-vm/src/display/redisplay.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/display/redisplay.rs	2026-12-11 14:16:43
+@@ -16,6 +16,16 @@
+     First,
+ }
+ 
++/// Which part of a window's redisplay `Vm::redisplay_and_build_mode_line`
++/// does.
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(super) enum Pass {
++    /// Point kept visible and the text fontified.
++    Layout,
++    /// The mode and header lines expanded.
++    Bands,
++}
++
+ /// What fontifying a window's text ahead of its layout did
+ /// (`Vm::fontify_ahead`).
+ #[derive(Clone, Copy)]
+@@ -131,22 +141,25 @@
+         let _ = self.call_prepared_source_propagating("(lambda (w) (romacs--redisplay-scroll-functions w))", &[window]);
+     }
+     /// GNU `redisplay_window` order for one window: make its buffer current,
+-    /// keep point visible, then `display_mode_line` (`src/xdisp.c:28200`)
+-    /// with that window's own -- possibly buffer-local -- `mode-line-format`.
+-    /// The window in ROOT's mode line, after its point visibility and
+-    /// fontification when LAYOUT (its start and text may have changed).
+-    pub(super) fn redisplay_and_build_mode_line(&mut self, root: usize, buffer_slot: usize, height: u32, layout: bool) -> Result<Bands> {
++    /// keep point visible and lay its text out, then `display_mode_line`
++    /// (`src/xdisp.c:28200`) with that window's own -- possibly
++    /// buffer-local -- `mode-line-format`. PASS says which part: the
++    /// window in ROOT's point visibility and fontification (its start and
++    /// text may change), or its bands, which a full redisplay expands once
++    /// its text is converted, as GNU displays the mode lines last.
++    pub(super) fn redisplay_and_build_mode_line(&mut self, root: usize, buffer_slot: usize, height: u32, pass: Pass) -> Result<Bands> {
+         let saved = self.slot("#:vm2-band-saved-current-buffer");
+         self.set_var(saved, self.buffer_cell());
+         self.set_buffer_cell(self.var(buffer_slot));
+-        let outcome = self.redisplay_window_inner(root, buffer_slot, height, layout);
++        let outcome = self.redisplay_window_inner(root, buffer_slot, height, pass);
+         if self.buffer_state(self.var(saved)).is_ok_and(|b| b.live) {
+             self.set_buffer_cell(self.var(saved));
+         }
+         self.set_var(saved, Value::UNBOUND);
+         outcome
+     }
+-    fn redisplay_window_inner(&mut self, root: usize, buffer_slot: usize, height: u32, layout: bool) -> Result<Bands> {
++    fn redisplay_window_inner(&mut self, root: usize, buffer_slot: usize, height: u32, pass: Pass) -> Result<Bands> {
++        let layout = pass == Pass::Layout;
+         if self.window(self.var(root))?.mini {
+             if !layout { return Ok(Bands::default()); }
+             let plan = self.fontify_plan(root, buffer_slot)?;
+@@ -170,9 +183,9 @@
+             // out: one layout then serves point's visibility and the range
+             // shown.
+             let plan = self.fontify_plan(root, buffer_slot)?;
+-            let ahead = match plan { Some(Plain::No) => self.fontify_ahead(root, buffer_slot)?, _ => Ahead::Not };
++            let ahead = match plan { Some(Plain::No) => crate::display_stats::timed(crate::display_stats::Phase::Fontify, || self.fontify_ahead(root, buffer_slot))?, _ => Ahead::Not };
+             if matches!(ahead, Ahead::Gone) { return Ok(Bands::default()); }
+-            let moved = self.keep_point_visible(self.var(root), text_height)?;
++            let moved = crate::display_stats::timed(crate::display_stats::Phase::Visibility, || self.keep_point_visible(self.var(root), text_height))?;
+             if self.window_scroll_changed(self.var(root), moved)? {
+                 self.run_window_scroll_functions_for(root);
+                 if !self.window(self.var(root)).is_ok_and(window::Window::live) { return Ok(Bands::default()); }
+@@ -180,15 +193,14 @@
+                 self.set_var(buffer_slot, buf);
+                 self.set_buffer_cell(buf);
+             }
+-            if !self.redisplay_window_fontify(root, buffer_slot, text_height, plan, ahead)? {
+-                return Ok(Bands::default());
+-            }
++            crate::display_stats::timed(crate::display_stats::Phase::Fontify, || self.redisplay_window_fontify(root, buffer_slot, text_height, plan, ahead))?;
++            return Ok(Bands::default());
+         }
+         if format.is_none() && header.is_none() { return Ok(Bands::default()); }
+         self.display_state.building_band = true;
+         let outcome = (|| {
+             let state = self.mode_line_state(root, buffer_slot, text_height)?;
+-            let [header_line, mode_line] = self.expand_bands(root, buffer_slot, &state, [header.as_ref(), format.as_ref()])?;
++            let [header_line, mode_line] = crate::display_stats::timed(crate::display_stats::Phase::Bands, || self.expand_bands(root, buffer_slot, &state, [header.as_ref(), format.as_ref()]))?;
+             Ok(Bands { header_line, mode_line })
+         })();
+         self.display_state.building_band = false;
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/display/shown_text.rs cur/crates/romacs-vm/src/display/shown_text.rs
+--- preperf/crates/romacs-vm/src/display/shown_text.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/display/shown_text.rs	2026-12-11 14:09:09
+@@ -148,7 +148,7 @@
+     pub(super) fn splice_mini_window(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<Option<Vec<mini_window::Segment>>> {
+         let spliced = self.splice_overlay_strings(window, buffer, &shown.text.utf8)?;
+         if !spliced.has_strings() { return Ok(None); }
+-        self.note_string();
++        self.note_string(None);
+         let TextSlice { utf8, face_runs, raw, extends } = &shown.text;
+         let mut strings = vec![];
+         let ft = self.display_state.table(&shown.table);
+@@ -253,13 +253,13 @@
+         let buffer = self.window(window)?.buffer;
+         // Where the window shows more than its buffer's characters, it
+         // publishes the elements GNU's iterator delivers; where the iterator
+-        // refuses them, the characters. A window showing line numbers is
+-        // converted for each question: their width depends on point. A
++        // refuses them, the characters. Line numbers are no part of a
++        // walk: each question labels the rows it reads (`shown_from`). A
+         // walk is kept only while its window is converted (`keep_walk`):
+         // a question outside that keys none.
+         let elements = !mini && self.shows_elements(window, buffer, question.shown.clone())?;
+         let converting = self.display_state.converting == Some(self.window(window)?.id);
+-        let keyed = kept && converting && !mini && question.labels.is_none();
++        let keyed = kept && converting && !mini;
+         let walk = if elements { self.element_walk(window, &mut question, rows, region.as_ref(), keyed)? } else { None };
+         let walk = match walk {
+             Some(walk) => walk,
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/display.rs cur/crates/romacs-vm/src/display.rs
+--- preperf/crates/romacs-vm/src/display.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/display.rs	2026-12-11 14:08:48
+@@ -194,8 +194,28 @@
+     trigger: display_trigger::TriggerLists,
+     /// It read a string's characters and properties (`Vm::note_string').
+     pub(crate) read_strings: bool,
++    /// The strings it read, by object index, and whether it read one it
++    /// could not name (then any string's write counts).
++    #[snapshot(fresh)]
++    pub(crate) read_string_indices: Vec<usize>,
++    pub(crate) read_strings_unknown: bool,
++    /// The latest string writes, oldest first: the count of writes after
++    /// each and the string's object index (`usize::MAX` when not known).
++    #[snapshot(fresh)]
++    string_log: std::collections::VecDeque<(u64, usize)>,
+     /// What redisplay did, counted (`romacs--display-stats`).
+     pub(super) stats: crate::display_stats::DisplayStats,
++    /// The latest overlay changes, oldest first: the revision a buffer's
++    /// overlays had before and after each, and the bytes it touched
++    /// (`Vm::overlay_buffer_changed`). What lets a window carry the rows
++    /// of its last conversion past an overlay change elsewhere
++    /// (`Vm::overlays_changed_since`).
++    #[snapshot(fresh)]
++    pub(crate) overlay_log: std::collections::VecDeque<OverlayChange>,
++    /// Per window id, the rows its last publication was converted in,
++    /// carried to its next full redisplay (`Vm::carry_walk`).
++    #[snapshot(fresh)]
++    carried: std::collections::BTreeMap<u64, shown_rows::Carried>,
+     /// Per window id, the causes the reuse check has told of it
+     /// (`Vm::check_reuse`), a bit each.
+     check_told: std::collections::BTreeMap<u64, u16>,
+@@ -418,9 +438,71 @@
+             read_unknown: false,
+             trigger: Default::default(),
+             read_strings: false,
++            read_string_indices: vec![],
++            read_strings_unknown: false,
++            string_log: std::collections::VecDeque::new(),
+             stats: crate::display_stats::DisplayStats::default(),
++            overlay_log: std::collections::VecDeque::new(),
++            carried: std::collections::BTreeMap::new(),
+             check_told: std::collections::BTreeMap::new(),
+         }
++    }
++}
++
++/// One overlay change (`DisplayState::overlay_log`): the revisions its
++/// buffer's overlays went from and to, and the bytes it touched, every
++/// byte when not known.
++#[derive(Clone, Copy, Debug, romacs_snapshot::Snapshot)]
++pub(crate) struct OverlayChange {
++    pub(crate) before: u64,
++    pub(crate) after: u64,
++    pub(crate) bytes: (usize, usize),
++}
++/// The most overlay changes the log holds.
++const OVERLAY_LOG: usize = 256;
++/// The most string writes the log holds.
++const STRING_LOG: usize = 256;
++
++impl DisplayState {
++    /// A string was written in place: its characters or its properties.
++    /// INDEX is its object index, when known.
++    pub(crate) fn string_written(&mut self, index: Option<usize>) {
++        self.string_writes += 1;
++        if self.string_log.len() == STRING_LOG { self.string_log.pop_front(); }
++        self.string_log.push_back((self.string_writes, index.unwrap_or(usize::MAX)));
++    }
++    /// Whether none of the strings INDICES (sorted) was written since the
++    /// writes numbered AT, as far as the log holds every write since.
++    pub(crate) fn strings_unwritten_since(&self, at: u64, indices: &[usize]) -> bool {
++        if at == self.string_writes { return true; }
++        if self.string_log.front().is_none_or(|&(first, _)| first > at + 1) { return false; }
++        self.string_log.iter().filter(|&&(n, _)| n > at).all(|&(_, i)| i != usize::MAX && indices.binary_search(&i).is_err())
++    }
++}
++
++impl Vm {
++    /// Note that BUFFER's overlays went from revision BEFORE to AFTER,
++    /// touching BYTES (every byte when None).
++    pub(crate) fn log_overlay_change(&mut self, before: u64, after: u64, bytes: Option<(usize, usize)>) {
++        let log = &mut self.display_state.overlay_log;
++        if log.len() == OVERLAY_LOG { log.pop_front(); }
++        log.push_back(OverlayChange { before, after, bytes: bytes.unwrap_or((0, usize::MAX)) });
++    }
++    /// The bytes the changes to a buffer's overlays since revision FROM
++    /// through revision TO touched, when the log holds each of them; None
++    /// when it does not, or FROM names no shown state.
++    pub(crate) fn overlays_changed_since(&self, from: u64, to: u64) -> Option<Vec<(usize, usize)>> {
++        if from == to { return Some(vec![]); }
++        if from == 0 { return None; }
++        let mut at = from;
++        let mut touched = vec![];
++        for change in self.display_state.overlay_log.iter().filter(|c| c.before >= from) {
++            if change.before != at { continue; }
++            touched.push(change.bytes);
++            at = change.after;
++            if at == to { return Some(touched); }
++        }
++        None
+     }
+ }
+ 
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/display_stats.rs cur/crates/romacs-vm/src/display_stats.rs
+--- preperf/crates/romacs-vm/src/display_stats.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/display_stats.rs	2026-12-11 14:01:40
+@@ -46,6 +46,75 @@
+     static HOST_BASE: std::cell::Cell<[u64; COUNTS - HOST]> = const { std::cell::Cell::new([0; COUNTS - HOST]) };
+ }
+ 
++/// The parts of a window's redisplay whose time `phase_times` reports
++/// (not in GNU): a host's per-paint budget.
++#[derive(Clone, Copy)]
++pub enum Phase {
++    /// Keeping point visible, from the window's old start.
++    Visibility,
++    /// Fontifying what the window shows, the Lisp it calls included.
++    Fontify,
++    /// Expanding the mode and header lines.
++    Bands,
++    /// Converting the window's text for its publication.
++    Text,
++    /// Answering a window from its last publication (`reuse_shown`).
++    Reuse,
++}
++const PHASES: usize = 5;
++/// Each phase's name, in `Phase` order.
++pub const PHASE_NAMES: [&str; PHASES] = ["visibility", "fontify", "bands", "text", "reuse"];
++
++thread_local! {
++    static PHASE_TIME: std::cell::Cell<[std::time::Duration; PHASES]> = const { std::cell::Cell::new([std::time::Duration::ZERO; PHASES]) };
++    static PHASE_DEPTH: std::cell::Cell<[u32; PHASES]> = const { std::cell::Cell::new([0; PHASES]) };
++}
++
++/// Time F under PHASE; a phase inside itself counts once.
++pub(crate) fn timed<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
++    let i = phase as usize;
++    let mut depth = PHASE_DEPTH.get();
++    depth[i] += 1;
++    PHASE_DEPTH.set(depth);
++    let start = std::time::Instant::now();
++    let out = f();
++    let mut depth = PHASE_DEPTH.get();
++    depth[i] -= 1;
++    PHASE_DEPTH.set(depth);
++    if depth[i] == 0 {
++        let mut time = PHASE_TIME.get();
++        time[i] += start.elapsed();
++        PHASE_TIME.set(time);
++    }
++    out
++}
++
++/// The time this thread spent in each `Phase`, by `PHASE_NAMES`.
++pub fn phase_times() -> [(&'static str, std::time::Duration); PHASES] {
++    let time = PHASE_TIME.get();
++    std::array::from_fn(|i| (PHASE_NAMES[i], time[i]))
++}
++
++/// What `tallies` counts on this thread: windows reused and rebuilt,
++/// conversions begun afresh, bands expanded.
++#[derive(Clone, Copy)]
++pub(crate) enum Tally { Reused, Rebuilt, Texts, Bands, Carried, Dropped }
++const TALLIES: usize = 6;
++const TALLY_NAMES: [&str; TALLIES] = ["reused", "rebuilt", "texts", "bands", "carried", "dropped"];
++thread_local! {
++    static TALLY: std::cell::Cell<[u64; TALLIES]> = const { std::cell::Cell::new([0; TALLIES]) };
++}
++pub(crate) fn tally(which: Tally) {
++    let mut t = TALLY.get();
++    t[which as usize] += 1;
++    TALLY.set(t);
++}
++/// This thread's tallies, by name.
++pub fn tallies() -> [(&'static str, u64); TALLIES] {
++    let t = TALLY.get();
++    std::array::from_fn(|i| (TALLY_NAMES[i], t[i]))
++}
++
+ /// Redisplay's own counts since the VM started, the cycle under way, and
+ /// the VM's counts as the last reset read them.
+ #[derive(Clone, Copy, Debug, Default, romacs_snapshot::Snapshot)]
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/host_input.rs cur/crates/romacs-vm/src/host_input.rs
+--- preperf/crates/romacs-vm/src/host_input.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-vm/src/host_input.rs	2026-12-11 07:19:15
+@@ -564,7 +564,7 @@
+         // current there is nothing to show, so the block is skipped, as
+         // read_char skips redisplay (`Vm::echo_current').
+         if redraw && m.leaf((), |vm, ()| {
+-            Ok::<_, String>(!vm.redisplay_inhibited()? && !(vm.echo_current() && with_waiting(vm, |wait| wait.host.input_pending())))
++            Ok::<_, String>(!vm.redisplay_inhibited()? && !(vm.echo_current() && skips_redisplay(vm)))
+         })? {
+             match crate::command_loop::non_command_scope(m, gc.by_ref(), show_before_read)? {
+                 BeforeRead::Painted => redraw = false,
+@@ -603,8 +603,13 @@
+     // deadline depends on. Let Lisp compute the deadline again when they do.
+     let before = wait_state(m, gc.by_ref())?;
+     let echoed = synchronize_echo(m, gc.by_ref())?;
+-    let paint_needed = echoed || !m.leaf((), |vm, ()| with_waiting(vm, |wait| wait.host.input_pending()));
++    let paint_needed = echoed || !m.leaf((), |vm, ()| skips_redisplay(vm));
+     if paint_needed {
++        // read_char's loop: `input_was_pending = input_pending', then redisplay.
++        m.leaf((), |vm, ()| {
++            let pending = with_waiting(vm, |wait| wait.host.input_pending());
++            vm.ui(|ui| ui.input_was_pending = pending);
++        });
+         threaded::redisplay(m, gc.by_ref(), (), |vm, (), (started, frame)| paint(vm, started, frame))?;
+     }
+     if wait_state(m, gc.by_ref())? != before {
+@@ -614,6 +619,15 @@
+     Ok(if paint_needed { BeforeRead::Painted } else { BeforeRead::NotPainted })
+ }
+ 
++/// keyboard.c `read_char': redisplay is skipped only while input is
++/// pending and was pending already when the last read took its event, so
++/// a command that ran long enough for the next key to arrive still shows
++/// what it did before that key runs; only when keys queue up faster than
++/// they run does the screen wait for them.
++fn skips_redisplay(vm: &mut Vm) -> bool {
++    with_waiting(vm, |wait| wait.host.input_pending()) && vm.ui(|ui| ui.input_was_pending).unwrap_or(false)
++}
++
+ fn synchronize_echo<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>) -> Result<bool> {
+     threaded::call_source(m, gc, ECHO_SYNC, None, (), |_, (), echoed| echoed.map(|value| value != Value::NIL))
+ }
+@@ -743,7 +757,16 @@
+         HostEvent::Background => (None, false),
+         // Lisp reads it (command_loop/idle.rs).
+         HostEvent::Process => (None, ended(vm, HostEvent::Timeout)),
+-        event => (None, ended_from(vm, event, frame)),
++        event => {
++            // kbd_buffer_get_event's `input_pending = readable_events (0)'
++            // once it took the event, which read_char's exit keeps as
++            // `input_was_pending'.
++            if matches!(event, HostEvent::Key(_) | HostEvent::NativeKey(..)) {
++                let more = with_waiting(vm, |wait| wait.host.input_pending());
++                vm.ui(|ui| ui.input_was_pending = more);
++            }
++            (None, ended_from(vm, event, frame))
++        }
+     })
+ }
+ 
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/lib.rs cur/crates/romacs-vm/src/lib.rs
+--- preperf/crates/romacs-vm/src/lib.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-vm/src/lib.rs	2026-12-11 13:28:27
+@@ -182,7 +182,7 @@
+ mod motion;
+ mod display_stats;
+ mod step_call;
+-pub use display_stats::TriggerBracket;
++pub use display_stats::{TriggerBracket, phase_times, tallies};
+ mod fringe;
+ mod tab_bar;
+ mod overlay_order;
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/mode_line.rs cur/crates/romacs-vm/src/mode_line.rs
+--- preperf/crates/romacs-vm/src/mode_line.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/mode_line.rs	2026-12-11 13:28:27
+@@ -238,7 +238,7 @@
+     }
+ 
+     pub(super) fn mode_line_expand(&mut self, format: &Form, state: &SpecState, target: Target) -> Result<Band> {
+-        if target.is_display() { self.display_state.stats.bands += 1; }
++        if target.is_display() { self.display_state.stats.bands += 1; crate::display_stats::tally(crate::display_stats::Tally::Bands); }
+         let cols = 4 * state.clip.unwrap_or(state.frame_cols);
+         let (projected, max_cols): (&'static [&'static str], usize) = match target {
+             Target::Display => (&BAND, cols), Target::Bar => (&PROJECTED, cols),
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prim/leaf/display_elements.rs cur/crates/romacs-vm/src/prim/leaf/display_elements.rs
+--- preperf/crates/romacs-vm/src/prim/leaf/display_elements.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/prim/leaf/display_elements.rs	2026-12-11 14:09:09
+@@ -436,7 +436,7 @@
+     /// A string's characters with its own invisible and, unless it came
+     /// from a display property, display properties.
+     fn string(&mut self, string: Value, origin: Origin) -> R<()> {
+-        self.leaf.vm.note_string();
++        self.leaf.vm.note_string(Some(string));
+         let (chars, unibyte) = self.string_chars(string)?;
+         if self.look.unibyte_via_language && unibyte && chars.iter().any(|&(_, c)| c > 0x7f) {
+             return Err(unsupported("of a unibyte string with `unibyte-display-via-language-environment'"));
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prim/leaf/search.rs cur/crates/romacs-vm/src/prim/leaf/search.rs
+--- preperf/crates/romacs-vm/src/prim/leaf/search.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/prim/leaf/search.rs	2026-12-11 11:47:43
+@@ -13,6 +13,11 @@
+     pub(crate) fn match_data_restore(&mut self, saved: Value, buffer: Value) -> std::result::Result<(), Fault> {
+         self.vm.match_data_restore(saved, buffer).map_err(Fault::Error)
+     }
++    /// `romacs--looking-at-scan' (prims/search.rs): thingatpt's loop, in
++    /// rounds (`Vm::regexp_looking_at_scan`).
++    pub(crate) fn looking_at_scan(&mut self, pattern: Value, bound: Value, old: Value, budget: Value) -> std::result::Result<Value, Fault> {
++        self.vm.regexp_looking_at_scan(pattern, bound, old, budget)
++    }
+     /// error (): MESSAGE through `format-message', as `text-quoting-style'
+     /// renders its quotes.
+     fn formatted_error(&mut self, message: &str) -> Fault {
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prim.rs cur/crates/romacs-vm/src/prim.rs
+--- preperf/crates/romacs-vm/src/prim.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/prim.rs	2026-12-11 14:08:48
+@@ -975,7 +975,7 @@
+         }
+         pub fn clear_string(&mut self, value: Value) -> std::result::Result<Value, Fault> {
+             if Vm::image_value(value) { return Err(self.read_only(value)); }
+-            self.vm.display_state.string_writes += 1;
++            self.vm.display_state.string_written(value.object_index().ok());
+             let bytes=self.string_view(value)?.bytes.len();
+             // The old text is wiped where it lies, not only replaced.
+             let i = self.writable_object(value)?;
+@@ -1039,7 +1039,7 @@
+         }
+         pub fn fill_string(&mut self, value: Value, code: u32) -> std::result::Result<Value, Fault> {
+             if Vm::image_value(value) { return Err(self.read_only(value)); }
+-            self.vm.display_state.string_writes += 1;
++            self.vm.display_state.string_written(value.object_index().ok());
+             let view = self.string_view(value)?;
+             let mut bytes = Vec::new();
+             if view.multibyte {
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/prims/search.rs cur/crates/romacs-vm/src/prims/search.rs
+--- preperf/crates/romacs-vm/src/prims/search.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/prims/search.rs	2026-12-11 08:31:56
+@@ -8,6 +8,16 @@
+     Ok(Value::NIL)
+ }}
+ 
++// Run at most BUDGET rounds of `thing-at-point-looking-at''s search loop
++// from point for REGEXP, bounded by BOUND (nil: the accessible end), until a
++// match ends at or after OLD. Value: t when one did, nil when a search
++// failed, `more' with point where the next round starts. The match data are
++// the last match's.
++defsubr! { name = "romacs--looking-at-scan", gnu = "thingatpt.el:666", effect = Global,
++fn looking_at_scan(cx, regexp: Value, bound: Value, old: Value, budget: Value) {
++    cx.looking_at_scan(regexp, bound, old, budget)
++}}
++
+ fn fixnum(n: i64) -> Value { Value::integer(n).expect("buffer position") }
+ 
+ // A buffer replacement is replace_range with its hooks, undo and match-data
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/regexp.rs cur/crates/romacs-vm/src/regexp.rs
+--- preperf/crates/romacs-vm/src/regexp.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-vm/src/regexp.rs	2026-12-11 11:47:43
+@@ -824,10 +824,15 @@
+         if !multibyte {
+             return place_registers(registers, |byte| Ok(base + (byte - first)));
+         }
+-        let bytes = match &self.objects[index] {
+-            Object::Buffer(t) => t.store_text().bytes(first..last),
++        let text = match &self.objects[index] {
++            Object::Buffer(t) => t.store_text(),
+             _ => unreachable!("multibyte buffer required"),
+         };
++        // A multibyte buffer that holds ASCII only: a byte is a character.
++        if text.is_ascii() {
++            return place_registers(registers, |byte| Ok(base + (byte - first)));
++        }
++        let bytes = text.bytes(first..last);
+         place_registers(registers, |byte| Ok(base + characters_in(&bytes[..byte - first])))
+     }
+     /// The byte a search of BUFFER going FORWARD (or back) stops at for
+@@ -1410,9 +1415,9 @@
+             // (`looking-back`) matches only from a start at most its longest
+             // match before point: earlier starts are not tried. GNU tries them
+             // all, back to LIMIT. LIMIT itself still places point on failure.
+-            let floor = match (count, regex::point_terminal_max_chars(compiled)) {
+-                (-1, Some(chars)) if !looking => limit.max(origin.saturating_sub(chars.saturating_mul(regex::emacs_char::MAX_MULTIBYTE_LENGTH))),
+-                _ => limit,
++            let floor = match (count == -1 && !looking).then(|| regex::point_terminal_max_chars(compiled)).flatten() {
++                Some(chars) => limit.max(origin.saturating_sub(chars.saturating_mul(regex::emacs_char::MAX_MULTIBYTE_LENGTH))),
++                None => limit,
+             };
+             let mut search = chunked::ChunkSearch::new(store_text, low, high, origin);
+             let (matched, failed) = search.run_repeat(compiled, syntax, &rebase, looking, count, floor, &mut point);
+@@ -1456,6 +1461,156 @@
+             Some(position) => Ok(Value::integer(i64::try_from(position).map_err(|e| Fault::Internal(e.to_string()))?)?),
+             None => Ok(Value::NIL),
+         }
++    }
++    /// thingatpt.el `thing-at-point-looking-at''s loop, at most BUDGET
++    /// rounds of it from point, with the pattern compiled and the syntax
++    /// prepared once: each round as
++    ///
++    ///     (setq prev (point) match (re-search-forward PATTERN BOUND t))
++    ///     (and match (< (match-end 0) OLD)
++    ///          (progn (goto-char (match-beginning 0))
++    ///                 (unless (< prev (point)) (forward-char))))
++    ///
++    /// t when a match ends at or after OLD, nil when the search fails, and
++    /// `more' with point where the next round starts when BUDGET ran out;
++    /// the match data are the last match's, as the searches left them.
++    /// Lisp runs no round itself, and its loop reaches the engine's
++    /// periodic safepoint too rarely for `while-no-input`: a call that ran
++    /// out of rounds asks the engine to poll on its return, as GNU's
++    /// `re-search-forward` would quit at its next `maybe_quit`.
++    pub(crate) fn regexp_looking_at_scan(&mut self, pattern: Value, bound: Value, old: Value, budget: Value)
++        -> std::result::Result<Value, crate::prim::Fault> {
++        self.looking_at_scan(pattern, bound, old, budget).map_err(|fault| match fault {
++            Fault::Signal(name, values) => {
++                let data = self.list_value(&values);
++                crate::prim::Fault::Signal(self.intern(name), data)
++            }
++            Fault::Text(name, text) => {
++                let text = self.allocate_object(Object::String(Box::new(data::LispString::new(&text))));
++                let data = self.list_value(&[text]);
++                crate::prim::Fault::Signal(self.intern(name), data)
++            }
++            Fault::Wrong(predicate, value) => crate::prim::Fault::Wrong(predicate, value),
++            Fault::Internal(text) => crate::prim::Fault::Error(text),
++        })
++    }
++    fn looking_at_scan(&mut self, pattern: Value, bound: Value, old: Value, budget: Value) -> SearchResult<Value> {
++        if !self.regexp_stringp(pattern) {
++            return Err(Fault::Wrong("stringp", pattern));
++        }
++        let old = self.regexp_int(old)?;
++        let budget = usize::try_from(self.regexp_int(budget)?).unwrap_or(0).max(1);
++        let buffer = self.regexp_search_buffer()?;
++        let SearchBuffer { index, point: origin, multibyte, .. } = buffer;
++        let (low, high) = (buffer.accessible.start, buffer.accessible.end);
++        let limit = if bound == Value::NIL { high } else { self.regexp_bound(&buffer, bound, true)? };
++        let old = {
++            let before = usize::try_from(old - 1).unwrap_or(0);
++            let byte = match &self.objects[index] {
++                Object::Buffer(t) if before < t.len_chars() => t.byte_of_char(CharOffset(before))?.0,
++                Object::Buffer(t) => t.len_bytes(),
++                _ => before,
++            };
++            byte.clamp(low, high)
++        };
++        let folded = self.regexp_case_fold()?;
++        let key = if folded { Translation::Standard } else { Translation::None };
++        let (id, source) = match self.regexp_plain_hit(pattern, false, key, multibyte) {
++            Some(id) => (id, None),
++            None => {
++                let source = self.regexp_syntax_of(index, None)?;
++                (self.regexp_compiled_string(pattern, multibyte, false, folded, &source)?, Some(source))
++            }
++        };
++        let armed = self.arm_regexp_quit();
++        let mut point = origin;
++        // The last match, and how the rounds ended: Some(found) when a
++        // search failed (false) or a match reached OLD (true).
++        let (last, ended, overflow, wrong_side, end_of_buffer) = {
++            let compiled = self.regexp_cached(id)?;
++            let text = self.buffer_store_text(index);
++            let prepared = source.map(|source| syntax::VmSyntax::new(self, source));
++            let syntax: &dyn regex::SyntaxLookup = match &prepared { Some(prepared) => prepared, None => &regex::DefaultSyntaxLookup };
++            let rebase = |base| { if let Some(p) = &prepared { p.set_base(base); } };
++            let next_char = |at: usize| match &self.objects[index] {
++                Object::Buffer(t) => t.char_of_byte(ByteOffset(at)).and_then(|c| t.byte_of_char(CharOffset(c.0 + 1))).map(|b| b.0),
++                _ => Ok(at + 1),
++            };
++            // A search from a match's start finds that match again unless
++            // the pattern reads point: the round that would repeat it is
++            // taken as done.
++            let repeats = !regex::pattern_reads_point(compiled);
++            let mut search = chunked::ChunkSearch::new(text, low, high, point);
++            let mut cur = search.cursor();
++            let (mut last, mut ended, mut overflow, mut wrong_side, mut end_of_buffer) = (None::<MatchRegisters>, None, false, false, false);
++            let mut rounds = 0;
++            while rounds < budget {
++                rounds += 1;
++                if point > limit {
++                    wrong_side = true;
++                    break;
++                }
++                let prev = point;
++                let found = search.forward_from(&mut cur, compiled, syntax, &rebase, point, limit);
++                if search.overflow {
++                    overflow = true;
++                    break;
++                }
++                let Some(registers) = found else {
++                    ended = Some(false);
++                    break;
++                };
++                let (start, end) = (register(registers.start[0]).unwrap_or(point), register(registers.end[0]).unwrap_or(point));
++                point = end;
++                last = Some(registers);
++                if end >= old {
++                    ended = Some(true);
++                    break;
++                }
++                point = start;
++                if prev < point {
++                    if !repeats || rounds >= budget {
++                        continue;
++                    }
++                    // The next round's search, from START, and its goto.
++                    rounds += 1;
++                    if point > limit {
++                        wrong_side = true;
++                        break;
++                    }
++                }
++                if point >= high {
++                    end_of_buffer = true;
++                    break;
++                }
++                point = next_char(point)?;
++            }
++            (last, ended, overflow, wrong_side, end_of_buffer)
++        };
++        self.regexp_quit(armed)?;
++        if overflow {
++            return Err(Fault::Text("error", regex::MATCHER_OVERFLOW_MESSAGE.into()));
++        }
++        if let Some(mut registers) = last
++            && !self.regexp_preserve() {
++            self.place_buffer_registers(index, multibyte, &mut registers)?;
++            self.regexp_save(&registers, true);
++        }
++        if wrong_side {
++            return Err(Fault::Text("error", "Invalid search bound (wrong side of point)".into()));
++        }
++        if end_of_buffer {
++            return Err(Fault::Signal("end-of-buffer", vec![]));
++        }
++        self.put_point(index, ByteOffset(point)).map_err(|_| Fault::Internal("point".into()))?;
++        Ok(match ended {
++            Some(true) => Value::TRUE,
++            Some(false) => Value::NIL,
++            None => {
++                self.request_poll();
++                self.intern("more")
++            }
++        })
+     }
+     pub(super) fn regexp_call(
+         &mut self,
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/regexp_chunked.rs cur/crates/romacs-vm/src/regexp_chunked.rs
+--- preperf/crates/romacs-vm/src/regexp_chunked.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/regexp_chunked.rs	2026-12-11 08:34:18
+@@ -196,6 +196,19 @@
+         (matched, false)
+     }
+ 
++    /// One forward search from ORIGIN, point there, to LIMIT, on CUR, a
++    /// cursor of this search's text kept across searches.
++    pub(crate) fn forward_from(&mut self, cur: &mut Cursor<'a>, pat: &CompiledPattern, syntax: &dyn SyntaxLookup,
++                               rebase: &dyn Fn(usize), origin: usize, limit: usize) -> Option<MatchRegisters> {
++        self.overflow = false;
++        self.point = origin;
++        self.search_forward(cur, Query { pat, syntax, rebase }, origin, limit).filter(|_| !self.overflow).map(|(_, regs)| regs)
++    }
++
++    pub(crate) fn cursor(&self) -> Cursor<'a> {
++        self.text.cursor()
++    }
++
+     fn search_forward(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, limit: usize) -> Option<(usize, MatchRegisters)> {
+         let mut at = origin;
+         while at <= limit {
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/shown_rows.rs cur/crates/romacs-vm/src/shown_rows.rs
+--- preperf/crates/romacs-vm/src/shown_rows.rs	2026-12-10 18:14:32
++++ cur/crates/romacs-vm/src/shown_rows.rs	2026-12-11 14:28:10
+@@ -22,8 +22,7 @@
+ //! The walk is the window's text in the form a snapshot publishes, before
+ //! what the question's own start and point decide: where the display
+ //! starts and point shows, the row at ZV extending the default face, and
+-//! the line numbers (a window showing them is converted for each question,
+-//! as their width depends on point).
++//! the line numbers, which label the walk's row starts for each question.
+ use super::*;
+ use romacs_layout_input::{Extend, InlineImage, Stretch};
+ 
+@@ -68,7 +67,7 @@
+ /// A window's text converted from buffer byte FROM up to TO, in the
+ /// elements GNU's iterator delivers (ELEMENTS) or as the buffer's
+ /// characters, at display offsets from FROM's.
+-#[derive(romacs_snapshot::Snapshot)]
++#[derive(Clone, romacs_snapshot::Snapshot)]
+ pub(super) struct Walk {
+     key: Option<WalkKey>,
+     /// The table its faces' handles index, which filling starts over: a
+@@ -176,7 +175,97 @@
+     items.iter().filter(|item| (from..to).contains(&at(item))).map(|&item| moved(item, at(&item) - from)).collect()
+ }
+ 
++/// A window's publication walk carried to its next full redisplay
++/// (`Vm::carry_walk`), with what its conversion noted it read: the redisplay
++/// that takes it notes them again, for the record it makes.
++#[derive(romacs_snapshot::Snapshot)]
++pub(super) struct Carried {
++    walk: Walk,
++    reads: Vec<Value>,
++    /// The strings it showed, by object index; None when it showed one it
++    /// could not name, or none at all.
++    strings: Option<Vec<usize>>,
++    strings_unknown: bool,
++}
++
++/// Whether redisplay reuses what it showed before: a window's whole last
++/// snapshot (`Vm::reuse_shown`) and the rows carried from one full
++/// redisplay to the next. `NEOMACS_NO_DISPLAY_CACHE` set turns both off;
++/// the screen must be the same either way (tools/tty-check/cache_check.py).
++pub(crate) fn display_caches() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("NEOMACS_NO_DISPLAY_CACHE").is_none())
++}
++/// `NEOMACS_PLANT_STALE_ROWS` set plants a stale-cache bug: carried rows
++/// skip the overlay changes since, so cache_check.py can show it catches one.
++fn stale_rows_planted() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("NEOMACS_PLANT_STALE_ROWS").is_some())
++}
++
+ impl Walk {
++    /// The walk cut at buffer byte AT, one of its row starts: the rows
++    /// before AT, and those from AT, at display offsets from AT's. None
++    /// where AT is no row start of it.
++    fn split_at(&self, at: usize) -> Option<(Walk, Walk)> {
++        if at == self.from || at == self.to || !self.starts_row(at) { return None; }
++        let d = self.display_of(at);
++        let cut = |v: &[u32]| -> (Vec<u32>, Vec<u32>) {
++            (v.iter().copied().filter(|&x| (x as usize) < d).collect(), v.iter().copied().filter(|&x| (x as usize) >= d).map(|x| x - d as u32).collect())
++        };
++        let (raw_head, raw_tail) = cut(&self.text.raw);
++        let (flips_head, flips_tail) = cut(&self.wrap_flips);
++        let len = self.text.utf8.len();
++        let head_text = TextSlice {
++            utf8: self.text.utf8[..d].to_owned(),
++            face_runs: runs_in(&self.text.face_runs, 0, d),
++            raw: raw_head,
++            extends: self.text.extends.iter().filter(|e| (e.byte as usize) < d).copied().collect(),
++        };
++        let tail_text = TextSlice {
++            utf8: self.text.utf8[d..].to_owned(),
++            face_runs: runs_in(&self.text.face_runs, d, len),
++            raw: raw_tail,
++            extends: self.text.extends.iter().filter(|e| (e.byte as usize) >= d).map(|e| Extend { byte: e.byte - d as u32, face: e.face }).collect(),
++        };
++        let head = Walk {
++            key: self.key.clone(), table: self.table.clone(), elements: self.elements, from: self.from, to: at, open: true, text: head_text,
++            segments: segments_in(&self.segments, 0, d),
++            stretches: self.stretches.iter().filter(|s| s.byte < d).copied().collect(),
++            images: self.images.iter().filter(|i| i.byte < d).copied().collect(),
++            wrap_flips: flips_head,
++            relative: self.relative.iter().filter(|r| r.display < d).copied().collect(),
++            marks: self.marks.iter().filter(|m| m.display < d).copied().collect(),
++            rows: self.rows.iter().filter(|r| r.1 <= at).copied().collect(),
++            starts: self.starts.iter().filter(|r| r.1 < at).copied().collect(),
++            merged: self.merged.clone(), faces: self.faces.clone(),
++        };
++        let tail = Walk {
++            key: self.key.clone(), table: self.table.clone(), elements: self.elements, from: at, to: self.to, open: self.open, text: tail_text,
++            segments: segments_in(&self.segments, d, len),
++            stretches: self.stretches.iter().filter(|s| s.byte >= d).map(|s| Stretch { byte: s.byte - d, ..*s }).collect(),
++            images: self.images.iter().filter(|i| i.byte >= d).map(|i| InlineImage { byte: i.byte - d, ..*i }).collect(),
++            wrap_flips: flips_tail,
++            relative: self.relative.iter().filter(|r| r.display >= d).map(|r| Relative { display: r.display - d, ..*r }).collect(),
++            marks: self.marks.iter().filter(|m| m.display >= d).map(|m| Mark { display: m.display - d, ..*m }).collect(),
++            rows: self.rows.iter().filter(|r| r.1 > at).map(|&(x, b)| (x - d, b)).collect(),
++            starts: self.starts.iter().filter(|r| r.1 >= at).map(|&(x, b)| (x - d, b)).collect(),
++            merged: self.merged.clone(), faces: self.faces.clone(),
++        };
++        Some((head, tail))
++    }
++    /// The row start at or before buffer byte AT: FROM, or the last of
++    /// its row starts not past AT.
++    fn row_at(&self, at: usize) -> usize {
++        let i = self.rows.partition_point(|&(_, buffer)| buffer <= at);
++        if i == 0 { self.from } else { self.rows[i - 1].1.max(self.from) }
++    }
++    /// The first row start past buffer byte AT, or TO.
++    fn row_after(&self, at: usize) -> usize {
++        let i = self.rows.partition_point(|&(_, buffer)| buffer <= at);
++        self.rows.get(i).map_or(self.to, |r| r.1)
++    }
++
+     /// Its faces' handles index TABLE.
+     pub(super) fn shows_in(&self, table: &TableRef) -> bool { self.table.id() == table.id() }
+     /// A walk can answer a question whose text starts at FROM.
+@@ -281,12 +370,106 @@
+                 more.map(|more| { walk.extend(more); walk })
+             }
+             _ => {
+-                self.display_state.stats.texts += 1;
++                self.display_state.stats.texts += 1; crate::display_stats::tally(crate::display_stats::Tally::Texts);
+                 let table = self.display_faces_for(window, buffer)?;
+                 self.convert_rows(window, shown, elements, region, &table)?
+             }
+         };
+         Ok(walk.map(|walk| Walk { key, ..walk }))
++    }
++
++    /// The walk WINDOW's last publication was read from, carried to this
++    /// full redisplay of it when what it rests on holds: the key it was
++    /// converted under but for the overlays and the evaluator entries,
++    /// and what it read as it read it (`read_as_published`). The rows an
++    /// overlay changed since are converted again and spliced in, from the
++    /// row start before each change to the row start past it; a change
++    /// the overlay log no longer holds drops it. Its reads are noted again.
++    pub(super) fn carried_walk(&mut self, window: Value) -> Result<Option<Walk>> {
++        let id = self.window(window)?.id;
++        let Some(Carried { walk, reads, strings, strings_unknown }) = self.display_state.carried.remove(&id) else { return Ok(None) };
++        let strings = (strings, strings_unknown);
++        if !display_caches() || !self.read_as_published(id) { return Ok(None); }
++        let Some(old) = walk.key.clone() else { return Ok(None) };
++        let w = self.window(window)?;
++        let (buffer, point) = (w.buffer, self.window_point_value(window)?.as_integer()?);
++        self.mirror_shown(buffer)?;
++        let region = self.snapshot_region(window, buffer, point)?;
++        let key = self.walk_key(window, region.as_ref(), walk.elements)?;
++        let masked = |k: &WalkKey| { let mut k = k.clone(); k.evals = 0; k.shown.overlays = 0; k };
++        if masked(&old) != masked(&key) || !walk.shows_in(&self.display_faces_for(window, buffer)?) { return Ok(None); }
++        let Some(mut touched) = self.overlays_changed_since(old.shown.overlays, key.shown.overlays) else { return Ok(None) };
++        if stale_rows_planted() { touched.clear(); }
++        // The rows each change touched, an overlay's end's too (its
++        // after-string shows there), as row-start ranges, merged.
++        let mut dirty: Vec<(usize, usize)> = touched.into_iter().filter(|&(s, e)| e >= walk.from && s <= walk.to)
++            .map(|(s, e)| (walk.row_at(s.max(walk.from)), walk.row_after(e.min(walk.to)))).collect();
++        dirty.sort_unstable();
++        let mut merged: Vec<(usize, usize)> = vec![];
++        for (a, b) in dirty {
++            match merged.last_mut() { Some(last) if a <= last.1 => last.1 = last.1.max(b), _ => merged.push((a, b)) }
++        }
++        let mut rest = walk;
++        let mut out: Option<Walk> = None;
++        for (a, b) in merged {
++            // What lies before A stands; from A the rows are converted.
++            let head = if a == rest.from { None } else {
++                let Some((head, tail)) = rest.split_at(a) else { return Ok(None) };
++                rest = tail;
++                Some(head)
++            };
++            if let Some(head) = head { match &mut out { Some(walk) => walk.extend(head), None => out = Some(head) } }
++            if b >= rest.to {
++                // The change reaches the end: what follows is converted
++                // as a question past the walk's end asks.
++                return Ok(out.map(|walk| self.carried_out(walk, key, reads, strings)));
++            }
++            let Some((_, tail)) = rest.split_at(b) else { return Ok(None) };
++            let Some(mid) = self.convert_rows(window, a..b, rest.elements, region.as_ref(), &rest.table)? else { return Ok(None) };
++            if !mid.open || mid.to != b { return Ok(None); }
++            match &mut out { Some(walk) => walk.extend(mid), None => out = Some(mid) }
++            rest = tail;
++        }
++        match &mut out { Some(walk) => walk.extend(rest), None => out = Some(rest) }
++        Ok(out.map(|walk| self.carried_out(walk, key, reads, strings)))
++    }
++    /// WALK, carried, under KEY now, its READS and STRINGS noted again.
++    fn carried_out(&mut self, walk: Walk, key: WalkKey, reads: Vec<Value>, (strings, unknown): (Option<Vec<usize>>, bool)) -> Walk {
++        self.display_state.read.extend(reads);
++        if let Some(strings) = strings {
++            self.display_state.read_strings |= !strings.is_empty();
++            self.display_state.read_string_indices.extend(strings);
++        }
++        if unknown {
++            self.display_state.read_strings = true;
++            self.display_state.read_strings_unknown = true;
++        }
++        Walk { key: Some(key), ..walk }
++    }
++    /// Carry WINDOW's walk, the one its publication was just read from,
++    /// to its next full redisplay (`carried_walk`), cut to the rows SHOWN
++    /// asked for, with what the conversions so far noted they read.
++    pub(super) fn carry_walk(&mut self, window: Value, shown: std::ops::Range<usize>) -> Result<()> {
++        let id = self.window(window)?.id;
++        self.display_state.carried.remove(&id);
++        if !display_caches() { return Ok(()); }
++        let Some(walk) = self.display_state.walks.get(&id).filter(|walk| walk.key.is_some()) else { return Ok(()) };
++        let mut walk = match walk.split_at(shown.start) { Some((_, tail)) => tail, None => walk.clone() };
++        if let Some((head, _)) = walk.split_at(shown.end) { walk = head; }
++        // Splices repeat the sets of faces realized: once each.
++        walk.faces.sort_unstable();
++        walk.faces.dedup();
++        walk.merged.sort_unstable_by_key(|&(face, _)| face);
++        walk.merged.dedup_by_key(|&mut (face, _)| face);
++        let mut reads = self.display_state.read.clone();
++        reads.sort_unstable_by_key(|value| value.0);
++        reads.dedup();
++        let mut strings = self.display_state.read_string_indices.clone();
++        strings.sort_unstable();
++        strings.dedup();
++        let strings_unknown = self.display_state.read_strings_unknown;
++        self.display_state.carried.insert(id, Carried { walk, reads, strings: Some(strings), strings_unknown });
++        Ok(())
+     }
+ 
+     /// Keep WALK for its window's next question, under the key it holds,
+diff --color -ruN --exclude target preperf/crates/romacs-vm/src/ui.rs cur/crates/romacs-vm/src/ui.rs
+--- preperf/crates/romacs-vm/src/ui.rs	2026-12-11 14:24:23
++++ cur/crates/romacs-vm/src/ui.rs	2026-12-11 07:19:15
+@@ -36,6 +36,10 @@
+     pub(crate) host_wait: Option<HostWait>,
+     /// The text terminal the initial frame shows on (text_terminal.rs).
+     pub(crate) text_terminal: Option<crate::TextTerminal>,
++    /// keyboard.c `input_was_pending': whether more input waited when the
++    /// last read took its event. A read redisplays with input pending
++    /// unless this is set too (host_input.rs `skips_redisplay`).
++    pub(crate) input_was_pending: bool,
+ }
+ 
+ impl Ui {
+diff --color -ruN --exclude target preperf/lisp/thingatpt.el cur/lisp/thingatpt.el
+--- preperf/lisp/thingatpt.el	2026-12-10 18:14:33
++++ cur/lisp/thingatpt.el	2026-12-11 10:39:24
+@@ -676,12 +676,17 @@
+          prev match)
+     (save-excursion
+       (goto-char beg)
+-      (while (and (setq prev (point)
+-                        match (re-search-forward regexp end t))
+-                  (< (match-end 0) old))
+-        (goto-char (match-beginning 0))
+-        ;; Avoid inflooping when `regexp' matches the empty string.
+-        (unless (< prev (point)) (forward-char))))
++      (if inhibit-changing-match-data
++          (while (and (setq prev (point)
++                            match (re-search-forward regexp end t))
++                      (< (match-end 0) old))
++            (goto-char (match-beginning 0))
++            ;; Avoid inflooping when `regexp' matches the empty string.
++            (unless (< prev (point)) (forward-char)))
++        ;; The same loop natively, a batch of rounds a call; quits are
++        ;; polled between calls.
++        (while (eq (setq match (romacs--looking-at-scan regexp end old 8192))
++                   'more))))
+     (and match (<= (match-beginning 0) old (match-end 0)))))
+ 
+ 

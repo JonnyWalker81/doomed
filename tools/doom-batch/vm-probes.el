@@ -80,3 +80,18 @@
     ;; Outside a load, `provide' runs the forms at once.
     (let ((load-file-name nil)) (dolist (f '(probe-eager-1 probe-eager-2 probe-eager-3)) (provide f)))
     (list probe-eager-1 probe-eager-2 probe-eager-3)))
+;; A call compiled while its head is an autoload of a function reads the
+;; cell again when reached, as eval_sub does: the head may be a macro by
+;; then, or its file may define one (Doom's `use-package! :commands' of
+;; evil-easymotion's `evilem-create', expanded in its after-load forms).
+(autoload 'probe-auto-later "probe-auto-nonexistent" nil t)
+(defvar probe-auto-closure (lambda () (probe-auto-later 1)))
+(defmacro probe-auto-later (x) `'(,x later))
+(probe late-macro-over-autoload-stub (funcall probe-auto-closure))
+(defvar probe-auto-dir (make-temp-file "probe-auto" t))
+(with-temp-file (expand-file-name "probe-auto-lib.el" probe-auto-dir)
+  (insert ";;; -*- lexical-binding: t -*-\n(defmacro probe-auto-loaded (x) `'(,x loaded))\n"))
+(push probe-auto-dir load-path)
+(autoload 'probe-auto-loaded "probe-auto-lib" nil t)
+(defvar probe-auto-loader (lambda () (probe-auto-loaded 2)))
+(probe late-macro-loaded-by-autoload (funcall probe-auto-loader))

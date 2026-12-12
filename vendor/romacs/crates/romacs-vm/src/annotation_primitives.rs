@@ -443,15 +443,34 @@ impl Vm {
     /// (`overlay_order::compare_overlays`), so making, moving or deleting
     /// it can change which face shows.
     pub(crate) fn overlay_changed(&mut self, overlay: Value) -> Result<()> {
+        self.overlay_changed_from(overlay, None)
+    }
+    /// OVERLAY changed (`overlay_changed`), from bytes OLD when it moved.
+    fn overlay_changed_from(&mut self, overlay: Value, old: Option<(u32, u32)>) -> Result<()> {
         let o = self.overlay(overlay)?;
-        if o.buffer != Value::NIL { self.overlay_buffer_changed(o.buffer); }
+        if o.buffer == Value::NIL { return Ok(()); }
+        let buffer = o.buffer;
+        // An overlay shows its strings at its ends: both are touched.
+        let bytes = match (self.overlay_range(overlay).ok().flatten(), old) {
+            (Some((s, e)), Some((os, oe))) => Some((s.min(os) as usize, e.max(oe) as usize)),
+            (Some((s, e)), None) => Some((s as usize, e as usize)),
+            _ => None,
+        };
+        self.overlay_buffer_changed_in(buffer, bytes);
         Ok(())
     }
     pub(crate) fn overlay_buffer_changed(&mut self, buffer: Value) {
+        self.overlay_buffer_changed_in(buffer, None);
+    }
+    /// BUFFER's overlays changed over BYTES (every byte when None).
+    fn overlay_buffer_changed_in(&mut self, buffer: Value, bytes: Option<(usize, usize)>) {
         self.display_state.overlays += 1;
         let revision = self.display_state.overlays;
         // A buffer with no store yet (unibyte, never shown) shows nothing.
-        if let Ok(store) = self.overlay_store_mut(buffer) { store.overlay_revision = revision; }
+        let Ok(store) = self.overlay_store_mut(buffer) else { return };
+        let before = store.overlay_revision;
+        store.overlay_revision = revision;
+        self.log_overlay_change(before, revision, bytes);
     }
     pub(crate) fn overlay_range(&self, v: Value) -> Result<Option<(u32, u32)>> {
         let o = self.overlay(v)?;
@@ -557,7 +576,7 @@ impl Vm {
             if old.is_none_or(|(old_start, _)| old_start != start) {
                 self.note_overlay_insertion(buffer, v)?;
             }
-            self.overlay_changed(v)?;
+            self.overlay_changed_from(v, old)?;
         }
         if decorated && start == end {
             let evaporate = self.intern("evaporate");
@@ -1797,12 +1816,25 @@ impl Vm {
         if bound <= position {
             return Value::integer(bound).map_err(Fault::Error);
         }
+        // In a multibyte buffer only the runs of the text properties that
+        // decide PROPERTY can change it: step by those, not by every run
+        // (`field-end' over a fontified buffer). A malformed alias list
+        // leaves every run deciding.
+        let keys = match self.object_if(object) {
+            Some(Object::Buffer(_)) if !string => self.deciding_keys(property).ok(),
+            _ => None,
+        };
         let (mut at, mut steps) = (bytes.start, 0u32);
         while at < bytes.end {
             // A constant property can span millions of other runs.
             steps = steps.wrapping_add(1);
             if steps.is_multiple_of(1024) { self.native_poll()?; }
-            let mut next = self.property_next_text_boundary(object, at, bytes.end);
+            let mut next = match (&keys, self.object_if(object)) {
+                (Some(keys), Some(Object::Buffer(b))) => keys.iter().fold(bytes.end, |next, key| {
+                    next.min(ByteOffset(b.store().props().single_prop_change(romacs_store::Dir::Forward, at.0, next.0, crate::store_val::store_key(*key)).0))
+                }),
+                _ => self.property_next_text_boundary(object, at, bytes.end),
+            };
             if !string {
                 next = next.min(
                     self.next_overlay_change_own(object, at)

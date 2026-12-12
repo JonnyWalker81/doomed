@@ -210,6 +210,33 @@ pub(super) fn self_usage() -> io::Result<(Duration, Duration)> {
     Ok((part(usage.ru_utime), part(usage.ru_stime)))
 }
 
+/// The calling thread's Mach port, whose scheduler state any thread can
+/// read (macOS has no pthread_getcpuclockid).
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+pub(super) struct MachThread(libc::mach_port_t);
+
+#[cfg(target_os = "macos")]
+impl MachThread {
+    pub(super) fn this() -> Self {
+        // SAFETY: pthread_self is the calling thread; the port names it for as long as it lives.
+        Self(unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) })
+    }
+
+    /// Whether the thread is on a processor now; None once it is gone.
+    pub(super) fn running(self) -> Option<bool> {
+        let mut info = std::mem::MaybeUninit::<libc::thread_basic_info>::zeroed();
+        let mut count = libc::THREAD_BASIC_INFO_COUNT;
+        // UNSAFE(thread_info is Mach's only reader of another thread's state)
+        // SAFETY: INFO has room for COUNT integers, the size THREAD_BASIC_INFO fills.
+        let status = unsafe {
+            libc::thread_info(self.0, libc::THREAD_BASIC_INFO as libc::thread_flavor_t, info.as_mut_ptr().cast(), &mut count)
+        };
+        // SAFETY: thread_info filled INFO when it returned KERN_SUCCESS.
+        (status == libc::KERN_SUCCESS).then(|| unsafe { info.assume_init() }.run_state == libc::TH_STATE_RUNNING)
+    }
+}
+
 /// The CPU-time clock of the thread that made it, readable from any thread
 /// (pthread_getcpuclockid).
 #[derive(Clone, Copy)]

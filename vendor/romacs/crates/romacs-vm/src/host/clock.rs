@@ -298,28 +298,34 @@ pub fn random_seed() -> io::Result<[u8; 4]> {
 // HOST(acquisition): a sampler thread with its clock and /proc descriptors, in place of a signal timer
 pub fn cpu_sampler(interval: u64, ticks: std::sync::Arc<std::sync::atomic::AtomicU64>) -> io::Result<std::sync::mpsc::Sender<()>> {
     gate(|| "cpu profiler sampler".into())?;
-    let clock = sys::ThreadCpuClock::of_this_thread()?;
-    let cpu_time = move || clock.now();
-    // A thread allowed only one CPU shares it with the sampler, which
-    // never sees it there: for it, runnable has to stand for running.
-    // Read once: an affinity changed later takes a profiler restart.
     #[cfg(target_os = "linux")]
-    let alone = rustix::thread::sched_getaffinity(None).map_err(os)?.count() == 1;
-    // No affinity on macOS: every thread may run on every processor.
-    #[cfg(not(target_os = "linux"))]
-    let alone = false;
-    let stat = File::open("/proc/thread-self/stat")?;
-    // stat's third field, after the parenthesized command name.
-    let runnable = move || {
-        use std::os::unix::fs::FileExt;
-        let mut text = [0u8; 512];
-        let n = stat.read_at(&mut text, 0).ok()?;
-        let close = text[..n].iter().rposition(|&b| b == b')')?;
-        Some(text.get(close + 2) == Some(&b'R'))
+    let running = {
+        let clock = sys::ThreadCpuClock::of_this_thread()?;
+        let cpu_time = move || clock.now();
+        // A thread allowed only one CPU shares it with the sampler, which
+        // never sees it there: for it, runnable has to stand for running.
+        // Read once: an affinity changed later takes a profiler restart.
+        let alone = rustix::thread::sched_getaffinity(None).map_err(os)?.count() == 1;
+        let stat = File::open("/proc/thread-self/stat")?;
+        // stat's third field, after the parenthesized command name.
+        let runnable = move || {
+            use std::os::unix::fs::FileExt;
+            let mut text = [0u8; 512];
+            let n = stat.read_at(&mut text, 0).ok()?;
+            let close = text[..n].iter().rposition(|&b| b == b')')?;
+            Some(text.get(close + 2) == Some(&b'R'))
+        };
+        // A clock read is a system call, so a thread on a CPU has run between
+        // two of them; a waiting one has not.
+        move || Some(cpu_time()? < cpu_time()? || alone && runnable()?)
     };
-    // A clock read is a system call, so a thread on a CPU has run between
-    // two of them; a waiting one has not.
-    let running = move || Some(cpu_time()? < cpu_time()? || alone && runnable()?);
+    // macOS has no other thread's CPU clock and no /proc: the Mach
+    // scheduler says whether the thread is on a processor.
+    #[cfg(target_os = "macos")]
+    let running = {
+        let thread = sys::MachThread::this();
+        move || thread.running()
+    };
     running().ok_or_else(|| io::Error::other("unreadable thread CPU clock"))?;
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let period = Duration::from_nanos(interval.max(100_000));

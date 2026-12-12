@@ -3,7 +3,9 @@
 
 Each check starts `neomacs` in a fresh pty, types keys, and reads the
 screen back from the bytes it wrote with a small VT model (enough for
-what neomacs writes: CUP, SGR, erase, the alternate screen). A failing
+what neomacs and GNU's terminfo output write: cursor motion, SGR, erase,
+the alternate screen, autowrap, scroll regions, line and character
+insertion and deletion). A failing
 check prints the screen it saw.
 
 usage: python3 -I tools/tty-check/tty_check.py [--binary PATH] [--only NAME...] [--planted-failure]
@@ -35,7 +37,9 @@ def char_width(ch):
 
 
 class Screen:
-    """A VT screen: rows of cells, a cursor, a main and an alternate buffer."""
+    """A VT screen: rows of cells, a cursor, a main and an alternate buffer,
+    with what GNU's terminfo output uses as well (autowrap, a scroll region,
+    inserting and deleting lines and characters)."""
 
     def __init__(self, cols, rows):
         self.cols, self.rows = cols, rows
@@ -46,6 +50,8 @@ class Screen:
         self.cursor_shape = 0
         self.pending = b""
         self.cleared = False
+        self.top, self.bottom = 0, rows - 1  # DECSTBM's scroll region
+        self.saved = (0, 0)
 
     def _blank(self):
         return [[" "] * self.cols for _ in range(self.rows)]
@@ -61,6 +67,7 @@ class Screen:
             buf = [r[:cols] + [" "] * max(0, cols - len(r)) for r in buf[:rows]]
             return buf + [[" "] * cols for _ in range(rows - len(buf))]
         self.cols, self.rows = cols, rows
+        self.top, self.bottom = 0, rows - 1
         self.main, self.alt = fit(self.main), fit(self.alt)
         self.row, self.col = min(self.row, rows - 1), min(self.col, cols - 1)
 
@@ -80,12 +87,34 @@ class Screen:
                 if i + 1 >= len(data) or (data[i + 1:i + 2] == b"[" and not m):
                     self.pending = data[i:]
                     return
-                i += 2  # ESC x: nothing neomacs writes
+                op = data[i + 1:i + 2]
+                if op in (b"(", b")", b"*", b"+"):
+                    # ESC ( B and kin: a character set designation, three bytes, nothing drawn.
+                    if i + 2 >= len(data):
+                        self.pending = data[i:]
+                        return
+                    i += 3
+                    continue
+                if op == b"7":
+                    self.saved = (self.row, self.col)
+                elif op == b"8":
+                    self.row, self.col = self.saved
+                elif op == b"M":
+                    self._reverse_index()
+                elif op in (b"]", b"P"):
+                    # OSC or DCS: skipped through its terminator.
+                    end = re.compile(rb"\x07|\x1b\\").search(data, i + 2)
+                    if not end:
+                        self.pending = data[i:]
+                        return
+                    i = end.end()
+                    continue
+                i += 2  # ESC = / ESC >: keypad modes, nothing drawn
                 continue
             if b == 0x0D:
                 self.col = 0; i += 1; continue
             if b == 0x0A:
-                self.row = min(self.row + 1, self.rows - 1); i += 1; continue
+                self._index(); i += 1; continue
             if b == 0x08:
                 self.col = max(self.col - 1, 0); i += 1; continue
             if b < 0x20:
@@ -103,8 +132,11 @@ class Screen:
         w = char_width(ch)
         if w == 0:
             return
-        if self.col >= self.cols:
-            self.col = self.cols - 1
+        if self.col + w > self.cols:
+            # xterm's deferred autowrap: a character past the last column
+            # starts the next line.
+            self.col = 0
+            self._index()
         cells = self.cells
         cells[self.row][self.col] = ch
         if w == 2 and self.col + 1 < self.cols:
@@ -116,14 +148,62 @@ class Screen:
         n = lambda k, d=1: nums[k] if len(nums) > k and nums[k] else d
         if final == "H" or final == "f":
             self.row, self.col = min(n(0) - 1, self.rows - 1), min(n(1) - 1, self.cols - 1)
-        elif final == "J" and not params.startswith("?"):
-            if n(0, 0) == 2:
-                for r in self.cells:
+        elif final == "J" and n(0, 0) == 2 and not params.startswith("?"):
+            for r in self.cells:
+                r[:] = [" "] * self.cols
+            self.cleared = True
+        elif final == "J":
+            cells = self.cells
+            if n(0, 0) == 0:
+                cells[self.row][self.col:] = [" "] * (self.cols - self.col)
+                for r in cells[self.row + 1:]:
                     r[:] = [" "] * self.cols
-                self.cleared = True
+            elif n(0, 0) == 1:
+                cells[self.row][:self.col + 1] = [" "] * min(self.col + 1, self.cols)
+                for r in cells[:self.row]:
+                    r[:] = [" "] * self.cols
         elif final == "K":
             row = self.cells[self.row]
-            row[self.col:] = [" "] * (self.cols - self.col)
+            col = min(self.col, self.cols)
+            mode = n(0, 0)
+            if mode == 0:
+                row[col:] = [" "] * (self.cols - col)
+            elif mode == 1:
+                row[:col + 1] = [" "] * min(col + 1, self.cols)
+            else:
+                row[:] = [" "] * self.cols
+        elif final == "@":
+            row, col = self.cells[self.row], min(self.col, self.cols - 1)
+            k = min(n(0), self.cols - col)
+            row[col:] = ([" "] * k + row[col:])[:self.cols - col]
+        elif final == "P":
+            row, col = self.cells[self.row], min(self.col, self.cols - 1)
+            k = min(n(0), self.cols - col)
+            row[col:] = row[col + k:] + [" "] * k
+        elif final == "X":
+            row, col = self.cells[self.row], min(self.col, self.cols - 1)
+            k = min(n(0), self.cols - col)
+            row[col:col + k] = [" "] * k
+        elif final in "LM" and self.top <= self.row <= self.bottom:
+            cells, k = self.cells, min(n(0), self.bottom - self.row + 1)
+            region = cells[self.row:self.bottom + 1]
+            blank = [[" "] * self.cols for _ in range(k)]
+            region = (blank + region)[:len(region)] if final == "L" else region[k:] + blank
+            cells[self.row:self.bottom + 1] = region
+            self.col = 0
+        elif final == "r":
+            self.top, self.bottom = n(0) - 1, min(n(1, self.rows), self.rows) - 1
+            self.row = self.col = 0
+        elif final == "S":
+            for _ in range(n(0)):
+                self._scroll_up()
+        elif final == "T":
+            for _ in range(n(0)):
+                self._scroll_down()
+        elif final == "d":
+            self.row = min(n(0) - 1, self.rows - 1)
+        elif final == "G" or final == "`":
+            self.col = min(n(0) - 1, self.cols - 1)
         elif final in "hl" and params.startswith("?"):
             for mode in params[1:].split(";"):
                 if mode == "1049":
@@ -143,6 +223,27 @@ class Screen:
             self.col = min(self.col + n(0), self.cols - 1)
         elif final == "D":
             self.col = max(self.col - n(0), 0)
+
+    def _scroll_up(self):
+        cells = self.cells
+        cells[self.top:self.bottom + 1] = cells[self.top + 1:self.bottom + 1] + [[" "] * self.cols]
+
+    def _scroll_down(self):
+        cells = self.cells
+        cells[self.top:self.bottom + 1] = [[" "] * self.cols] + cells[self.top:self.bottom]
+
+    def _index(self):
+        """LF: down a row, the scroll region scrolling at its bottom."""
+        if self.row == self.bottom:
+            self._scroll_up()
+        else:
+            self.row = min(self.row + 1, self.rows - 1)
+
+    def _reverse_index(self):
+        if self.row == self.top:
+            self._scroll_down()
+        else:
+            self.row = max(self.row - 1, 0)
 
     def lines(self):
         return ["".join(r) for r in self.cells]

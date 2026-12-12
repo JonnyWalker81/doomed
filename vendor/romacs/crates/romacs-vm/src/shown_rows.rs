@@ -22,8 +22,7 @@
 //! The walk is the window's text in the form a snapshot publishes, before
 //! what the question's own start and point decide: where the display
 //! starts and point shows, the row at ZV extending the default face, and
-//! the line numbers (a window showing them is converted for each question,
-//! as their width depends on point).
+//! the line numbers, which label the walk's row starts for each question.
 use super::*;
 use romacs_layout_input::{Extend, InlineImage, Stretch};
 
@@ -68,7 +67,7 @@ struct Relative {
 /// A window's text converted from buffer byte FROM up to TO, in the
 /// elements GNU's iterator delivers (ELEMENTS) or as the buffer's
 /// characters, at display offsets from FROM's.
-#[derive(romacs_snapshot::Snapshot)]
+#[derive(Clone, romacs_snapshot::Snapshot)]
 pub(super) struct Walk {
     key: Option<WalkKey>,
     /// The table its faces' handles index, which filling starts over: a
@@ -176,7 +175,97 @@ fn within<T: Copy>(items: &[T], from: usize, to: usize, at: impl Fn(&T) -> usize
     items.iter().filter(|item| (from..to).contains(&at(item))).map(|&item| moved(item, at(&item) - from)).collect()
 }
 
+/// A window's publication walk carried to its next full redisplay
+/// (`Vm::carry_walk`), with what its conversion noted it read: the redisplay
+/// that takes it notes them again, for the record it makes.
+#[derive(romacs_snapshot::Snapshot)]
+pub(super) struct Carried {
+    walk: Walk,
+    reads: Vec<Value>,
+    /// The strings it showed, by object index; None when it showed one it
+    /// could not name, or none at all.
+    strings: Option<Vec<usize>>,
+    strings_unknown: bool,
+}
+
+/// Whether redisplay reuses what it showed before: a window's whole last
+/// snapshot (`Vm::reuse_shown`) and the rows carried from one full
+/// redisplay to the next. `NEOMACS_NO_DISPLAY_CACHE` set turns both off;
+/// the screen must be the same either way (tools/tty-check/cache_check.py).
+pub(crate) fn display_caches() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NEOMACS_NO_DISPLAY_CACHE").is_none())
+}
+/// `NEOMACS_PLANT_STALE_ROWS` set plants a stale-cache bug: carried rows
+/// skip the overlay changes since, so cache_check.py can show it catches one.
+fn stale_rows_planted() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NEOMACS_PLANT_STALE_ROWS").is_some())
+}
+
 impl Walk {
+    /// The walk cut at buffer byte AT, one of its row starts: the rows
+    /// before AT, and those from AT, at display offsets from AT's. None
+    /// where AT is no row start of it.
+    fn split_at(&self, at: usize) -> Option<(Walk, Walk)> {
+        if at == self.from || at == self.to || !self.starts_row(at) { return None; }
+        let d = self.display_of(at);
+        let cut = |v: &[u32]| -> (Vec<u32>, Vec<u32>) {
+            (v.iter().copied().filter(|&x| (x as usize) < d).collect(), v.iter().copied().filter(|&x| (x as usize) >= d).map(|x| x - d as u32).collect())
+        };
+        let (raw_head, raw_tail) = cut(&self.text.raw);
+        let (flips_head, flips_tail) = cut(&self.wrap_flips);
+        let len = self.text.utf8.len();
+        let head_text = TextSlice {
+            utf8: self.text.utf8[..d].to_owned(),
+            face_runs: runs_in(&self.text.face_runs, 0, d),
+            raw: raw_head,
+            extends: self.text.extends.iter().filter(|e| (e.byte as usize) < d).copied().collect(),
+        };
+        let tail_text = TextSlice {
+            utf8: self.text.utf8[d..].to_owned(),
+            face_runs: runs_in(&self.text.face_runs, d, len),
+            raw: raw_tail,
+            extends: self.text.extends.iter().filter(|e| (e.byte as usize) >= d).map(|e| Extend { byte: e.byte - d as u32, face: e.face }).collect(),
+        };
+        let head = Walk {
+            key: self.key.clone(), table: self.table.clone(), elements: self.elements, from: self.from, to: at, open: true, text: head_text,
+            segments: segments_in(&self.segments, 0, d),
+            stretches: self.stretches.iter().filter(|s| s.byte < d).copied().collect(),
+            images: self.images.iter().filter(|i| i.byte < d).copied().collect(),
+            wrap_flips: flips_head,
+            relative: self.relative.iter().filter(|r| r.display < d).copied().collect(),
+            marks: self.marks.iter().filter(|m| m.display < d).copied().collect(),
+            rows: self.rows.iter().filter(|r| r.1 <= at).copied().collect(),
+            starts: self.starts.iter().filter(|r| r.1 < at).copied().collect(),
+            merged: self.merged.clone(), faces: self.faces.clone(),
+        };
+        let tail = Walk {
+            key: self.key.clone(), table: self.table.clone(), elements: self.elements, from: at, to: self.to, open: self.open, text: tail_text,
+            segments: segments_in(&self.segments, d, len),
+            stretches: self.stretches.iter().filter(|s| s.byte >= d).map(|s| Stretch { byte: s.byte - d, ..*s }).collect(),
+            images: self.images.iter().filter(|i| i.byte >= d).map(|i| InlineImage { byte: i.byte - d, ..*i }).collect(),
+            wrap_flips: flips_tail,
+            relative: self.relative.iter().filter(|r| r.display >= d).map(|r| Relative { display: r.display - d, ..*r }).collect(),
+            marks: self.marks.iter().filter(|m| m.display >= d).map(|m| Mark { display: m.display - d, ..*m }).collect(),
+            rows: self.rows.iter().filter(|r| r.1 > at).map(|&(x, b)| (x - d, b)).collect(),
+            starts: self.starts.iter().filter(|r| r.1 >= at).map(|&(x, b)| (x - d, b)).collect(),
+            merged: self.merged.clone(), faces: self.faces.clone(),
+        };
+        Some((head, tail))
+    }
+    /// The row start at or before buffer byte AT: FROM, or the last of
+    /// its row starts not past AT.
+    fn row_at(&self, at: usize) -> usize {
+        let i = self.rows.partition_point(|&(_, buffer)| buffer <= at);
+        if i == 0 { self.from } else { self.rows[i - 1].1.max(self.from) }
+    }
+    /// The first row start past buffer byte AT, or TO.
+    fn row_after(&self, at: usize) -> usize {
+        let i = self.rows.partition_point(|&(_, buffer)| buffer <= at);
+        self.rows.get(i).map_or(self.to, |r| r.1)
+    }
+
     /// Its faces' handles index TABLE.
     pub(super) fn shows_in(&self, table: &TableRef) -> bool { self.table.id() == table.id() }
     /// A walk can answer a question whose text starts at FROM.
@@ -281,12 +370,106 @@ impl Vm {
                 more.map(|more| { walk.extend(more); walk })
             }
             _ => {
-                self.display_state.stats.texts += 1;
+                self.display_state.stats.texts += 1; crate::display_stats::tally(crate::display_stats::Tally::Texts);
                 let table = self.display_faces_for(window, buffer)?;
                 self.convert_rows(window, shown, elements, region, &table)?
             }
         };
         Ok(walk.map(|walk| Walk { key, ..walk }))
+    }
+
+    /// The walk WINDOW's last publication was read from, carried to this
+    /// full redisplay of it when what it rests on holds: the key it was
+    /// converted under but for the overlays and the evaluator entries,
+    /// and what it read as it read it (`read_as_published`). The rows an
+    /// overlay changed since are converted again and spliced in, from the
+    /// row start before each change to the row start past it; a change
+    /// the overlay log no longer holds drops it. Its reads are noted again.
+    pub(super) fn carried_walk(&mut self, window: Value) -> Result<Option<Walk>> {
+        let id = self.window(window)?.id;
+        let Some(Carried { walk, reads, strings, strings_unknown }) = self.display_state.carried.remove(&id) else { return Ok(None) };
+        let strings = (strings, strings_unknown);
+        if !display_caches() || !self.read_as_published(id) { return Ok(None); }
+        let Some(old) = walk.key.clone() else { return Ok(None) };
+        let w = self.window(window)?;
+        let (buffer, point) = (w.buffer, self.window_point_value(window)?.as_integer()?);
+        self.mirror_shown(buffer)?;
+        let region = self.snapshot_region(window, buffer, point)?;
+        let key = self.walk_key(window, region.as_ref(), walk.elements)?;
+        let masked = |k: &WalkKey| { let mut k = k.clone(); k.evals = 0; k.shown.overlays = 0; k };
+        if masked(&old) != masked(&key) || !walk.shows_in(&self.display_faces_for(window, buffer)?) { return Ok(None); }
+        let Some(mut touched) = self.overlays_changed_since(old.shown.overlays, key.shown.overlays) else { return Ok(None) };
+        if stale_rows_planted() { touched.clear(); }
+        // The rows each change touched, an overlay's end's too (its
+        // after-string shows there), as row-start ranges, merged.
+        let mut dirty: Vec<(usize, usize)> = touched.into_iter().filter(|&(s, e)| e >= walk.from && s <= walk.to)
+            .map(|(s, e)| (walk.row_at(s.max(walk.from)), walk.row_after(e.min(walk.to)))).collect();
+        dirty.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = vec![];
+        for (a, b) in dirty {
+            match merged.last_mut() { Some(last) if a <= last.1 => last.1 = last.1.max(b), _ => merged.push((a, b)) }
+        }
+        let mut rest = walk;
+        let mut out: Option<Walk> = None;
+        for (a, b) in merged {
+            // What lies before A stands; from A the rows are converted.
+            let head = if a == rest.from { None } else {
+                let Some((head, tail)) = rest.split_at(a) else { return Ok(None) };
+                rest = tail;
+                Some(head)
+            };
+            if let Some(head) = head { match &mut out { Some(walk) => walk.extend(head), None => out = Some(head) } }
+            if b >= rest.to {
+                // The change reaches the end: what follows is converted
+                // as a question past the walk's end asks.
+                return Ok(out.map(|walk| self.carried_out(walk, key, reads, strings)));
+            }
+            let Some((_, tail)) = rest.split_at(b) else { return Ok(None) };
+            let Some(mid) = self.convert_rows(window, a..b, rest.elements, region.as_ref(), &rest.table)? else { return Ok(None) };
+            if !mid.open || mid.to != b { return Ok(None); }
+            match &mut out { Some(walk) => walk.extend(mid), None => out = Some(mid) }
+            rest = tail;
+        }
+        match &mut out { Some(walk) => walk.extend(rest), None => out = Some(rest) }
+        Ok(out.map(|walk| self.carried_out(walk, key, reads, strings)))
+    }
+    /// WALK, carried, under KEY now, its READS and STRINGS noted again.
+    fn carried_out(&mut self, walk: Walk, key: WalkKey, reads: Vec<Value>, (strings, unknown): (Option<Vec<usize>>, bool)) -> Walk {
+        self.display_state.read.extend(reads);
+        if let Some(strings) = strings {
+            self.display_state.read_strings |= !strings.is_empty();
+            self.display_state.read_string_indices.extend(strings);
+        }
+        if unknown {
+            self.display_state.read_strings = true;
+            self.display_state.read_strings_unknown = true;
+        }
+        Walk { key: Some(key), ..walk }
+    }
+    /// Carry WINDOW's walk, the one its publication was just read from,
+    /// to its next full redisplay (`carried_walk`), cut to the rows SHOWN
+    /// asked for, with what the conversions so far noted they read.
+    pub(super) fn carry_walk(&mut self, window: Value, shown: std::ops::Range<usize>) -> Result<()> {
+        let id = self.window(window)?.id;
+        self.display_state.carried.remove(&id);
+        if !display_caches() { return Ok(()); }
+        let Some(walk) = self.display_state.walks.get(&id).filter(|walk| walk.key.is_some()) else { return Ok(()) };
+        let mut walk = match walk.split_at(shown.start) { Some((_, tail)) => tail, None => walk.clone() };
+        if let Some((head, _)) = walk.split_at(shown.end) { walk = head; }
+        // Splices repeat the sets of faces realized: once each.
+        walk.faces.sort_unstable();
+        walk.faces.dedup();
+        walk.merged.sort_unstable_by_key(|&(face, _)| face);
+        walk.merged.dedup_by_key(|&mut (face, _)| face);
+        let mut reads = self.display_state.read.clone();
+        reads.sort_unstable_by_key(|value| value.0);
+        reads.dedup();
+        let mut strings = self.display_state.read_string_indices.clone();
+        strings.sort_unstable();
+        strings.dedup();
+        let strings_unknown = self.display_state.read_strings_unknown;
+        self.display_state.carried.insert(id, Carried { walk, reads, strings: Some(strings), strings_unknown });
+        Ok(())
     }
 
     /// Keep WALK for its window's next question, under the key it holds,

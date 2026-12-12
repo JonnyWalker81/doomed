@@ -238,7 +238,7 @@ impl Vm {
     }
 
     pub(super) fn mode_line_expand(&mut self, format: &Form, state: &SpecState, target: Target) -> Result<Band> {
-        if target.is_display() { self.display_state.stats.bands += 1; }
+        if target.is_display() { self.display_state.stats.bands += 1; crate::display_stats::tally(crate::display_stats::Tally::Bands); }
         let cols = 4 * state.clip.unwrap_or(state.frame_cols);
         let (projected, max_cols): (&'static [&'static str], usize) = match target {
             Target::Display => (&BAND, cols), Target::Bar => (&PROJECTED, cols),

@@ -1,0 +1,128 @@
+{
+ "system": {
+  "date": "2026-12-11T00:30:32",
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cpus": 12,
+  "python": "3.14.10",
+  "nvim": "NVIM v0.12.6",
+  "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
+  "nvim_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
+  "emacs": "GNU Emacs 31.2",
+  "neomacs_binary": "/Users/phantom/Repositories/neomacs/target/release/neomacs",
+  "neomacs_sha256": "5f762a044d4feb31",
+  "loadavg": [
+   5.18994140625,
+   4.04296875,
+   4.3271484375
+  ],
+  "term": "xterm-256color 120x40",
+  "pace_ms": 120.0,
+  "idle": {
+   "window_s": 1.0,
+   "cpu_ms": 20.0,
+   "timeout_s": 90.0
+  }
+ },
+ "corpus": {
+  "src": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/src40k.rs",
+   "lines": 40000,
+   "bytes": 3019340,
+   "sha256": "1c208e8b0a187fea2439acc31675d8e0950e7111e5389feca4e90ac78f79faf4",
+   "foo_lines": 11861,
+   "foo_occurrences": 11861,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L040000"
+  },
+  "big": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/big15mb.txt",
+   "lines": 199023,
+   "bytes": 15000056,
+   "sha256": "fb6407e7ba462870fa1a095e52cfa011248b168bf99b7e1bd34fb21ac7124cb1",
+   "foo_lines": 59009,
+   "foo_occurrences": 59009,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L199023"
+  },
+  "mid": {
+   "path": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-corpus/src8k.rs",
+   "lines": 8000,
+   "bytes": 603961,
+   "sha256": "6cc9b483c918277c33da57786da7dd962694863f4ac98658c7bc9e8947d0338b",
+   "foo_lines": 2377,
+   "foo_occurrences": 2377,
+   "case_variants": 0,
+   "max_line_len": 103,
+   "last_token": "L008000"
+  }
+ },
+ "windows": {
+  "event_capture_quiet_ms": 60.0,
+  "event_headline_ms": 20.0,
+  "event_sweep_ms": [
+   5.0,
+   10.0,
+   20.0,
+   30.0,
+   50.0
+  ]
+ },
+ "scenarios": {},
+ "raw": {},
+ "selftest": {
+  "cold_start": {
+   "caught_by_effect_check": true,
+   "why": "effect check: last line b'L040000' never appeared after G"
+  },
+  "open_15mb": {
+   "caught_by_effect_check": true,
+   "why": "effect check: last line b'L199023' never appeared after G"
+  },
+  "keystroke": {
+   "caught_by_effect_check": true,
+   "why": "effect check: saved buffer differs from expected (got 3019540 B, want 3019540 B, first differing line 20000: got b'bbcdefghijklmnopqrstuvwxyzbbcdefghijklmnopqrstuvwxyzbbcdefgh')"
+  },
+  "motion_j": {
+   "caught_by_effect_check": true,
+   "why": "effect check: cursor on line 10200, expected 10100"
+  },
+  "motion_k": {
+   "caught_by_effect_check": true,
+   "why": "effect check: cursor on line 10000, expected 10100"
+  },
+  "motion_w": {
+   "caught_by_effect_check": true,
+   "why": "effect check: after 100 w cursor at (20009, 10), vim's w gives (20005, 89)"
+  },
+  "scroll_cf": {
+   "caught_by_effect_check": true,
+   "why": "effect check: cursor on line 10950 after 50 pages (19.0 lines/page, want 28..40)"
+  },
+  "scroll_cd": {
+   "caught_by_effect_check": true,
+   "why": "effect check: cursor on line 11782 after 50 pages (35.6 lines/page, want 14..22)"
+  },
+  "edit_dd": {
+   "caught_by_effect_check": true,
+   "why": "effect check: saved buffer differs from expected (got 3011881 B, want 3015754 B, first differing line 20000: got b'    fn foo_frame(ctx: &mut Ctx, gamma: u32) -> Result<String')"
+  },
+  "edit_x": {
+   "caught_by_effect_check": true,
+   "why": "effect check: saved buffer differs from expected (got 3019270 B, want 3019300 B, first differing line 20001: got b'')"
+  },
+  "search_n": {
+   "caught_by_effect_check": true,
+   "why": "effect check: cursor on line 20205 after /foo and 30 n, expected 20112"
+  },
+  "keystroke_mid": {
+   "caught_by_effect_check": true,
+   "why": "effect check: saved buffer differs from expected (got 604161 B, want 604161 B, first differing line 4000: got b'bbcdefghijklmnopqrstuvwxyzbbcdefghijklmnopqrstuvwxyzbbcdefgh')"
+  },
+  "motion_j_mid": {
+   "caught_by_effect_check": true,
+   "why": "effect check: cursor on line 2200, expected 2100"
+  }
+ }
+}

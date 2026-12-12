@@ -16,6 +16,16 @@ enum Plain {
     First,
 }
 
+/// Which part of a window's redisplay `Vm::redisplay_and_build_mode_line`
+/// does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pass {
+    /// Point kept visible and the text fontified.
+    Layout,
+    /// The mode and header lines expanded.
+    Bands,
+}
+
 /// What fontifying a window's text ahead of its layout did
 /// (`Vm::fontify_ahead`).
 #[derive(Clone, Copy)]
@@ -131,22 +141,25 @@ impl Vm {
         let _ = self.call_prepared_source_propagating("(lambda (w) (romacs--redisplay-scroll-functions w))", &[window]);
     }
     /// GNU `redisplay_window` order for one window: make its buffer current,
-    /// keep point visible, then `display_mode_line` (`src/xdisp.c:28200`)
-    /// with that window's own -- possibly buffer-local -- `mode-line-format`.
-    /// The window in ROOT's mode line, after its point visibility and
-    /// fontification when LAYOUT (its start and text may have changed).
-    pub(super) fn redisplay_and_build_mode_line(&mut self, root: usize, buffer_slot: usize, height: u32, layout: bool) -> Result<Bands> {
+    /// keep point visible and lay its text out, then `display_mode_line`
+    /// (`src/xdisp.c:28200`) with that window's own -- possibly
+    /// buffer-local -- `mode-line-format`. PASS says which part: the
+    /// window in ROOT's point visibility and fontification (its start and
+    /// text may change), or its bands, which a full redisplay expands once
+    /// its text is converted, as GNU displays the mode lines last.
+    pub(super) fn redisplay_and_build_mode_line(&mut self, root: usize, buffer_slot: usize, height: u32, pass: Pass) -> Result<Bands> {
         let saved = self.slot("#:vm2-band-saved-current-buffer");
         self.set_var(saved, self.buffer_cell());
         self.set_buffer_cell(self.var(buffer_slot));
-        let outcome = self.redisplay_window_inner(root, buffer_slot, height, layout);
+        let outcome = self.redisplay_window_inner(root, buffer_slot, height, pass);
         if self.buffer_state(self.var(saved)).is_ok_and(|b| b.live) {
             self.set_buffer_cell(self.var(saved));
         }
         self.set_var(saved, Value::UNBOUND);
         outcome
     }
-    fn redisplay_window_inner(&mut self, root: usize, buffer_slot: usize, height: u32, layout: bool) -> Result<Bands> {
+    fn redisplay_window_inner(&mut self, root: usize, buffer_slot: usize, height: u32, pass: Pass) -> Result<Bands> {
+        let layout = pass == Pass::Layout;
         if self.window(self.var(root))?.mini {
             if !layout { return Ok(Bands::default()); }
             let plan = self.fontify_plan(root, buffer_slot)?;
@@ -170,9 +183,9 @@ impl Vm {
             // out: one layout then serves point's visibility and the range
             // shown.
             let plan = self.fontify_plan(root, buffer_slot)?;
-            let ahead = match plan { Some(Plain::No) => self.fontify_ahead(root, buffer_slot)?, _ => Ahead::Not };
+            let ahead = match plan { Some(Plain::No) => crate::display_stats::timed(crate::display_stats::Phase::Fontify, || self.fontify_ahead(root, buffer_slot))?, _ => Ahead::Not };
             if matches!(ahead, Ahead::Gone) { return Ok(Bands::default()); }
-            let moved = self.keep_point_visible(self.var(root), text_height)?;
+            let moved = crate::display_stats::timed(crate::display_stats::Phase::Visibility, || self.keep_point_visible(self.var(root), text_height))?;
             if self.window_scroll_changed(self.var(root), moved)? {
                 self.run_window_scroll_functions_for(root);
                 if !self.window(self.var(root)).is_ok_and(window::Window::live) { return Ok(Bands::default()); }
@@ -180,15 +193,14 @@ impl Vm {
                 self.set_var(buffer_slot, buf);
                 self.set_buffer_cell(buf);
             }
-            if !self.redisplay_window_fontify(root, buffer_slot, text_height, plan, ahead)? {
-                return Ok(Bands::default());
-            }
+            crate::display_stats::timed(crate::display_stats::Phase::Fontify, || self.redisplay_window_fontify(root, buffer_slot, text_height, plan, ahead))?;
+            return Ok(Bands::default());
         }
         if format.is_none() && header.is_none() { return Ok(Bands::default()); }
         self.display_state.building_band = true;
         let outcome = (|| {
             let state = self.mode_line_state(root, buffer_slot, text_height)?;
-            let [header_line, mode_line] = self.expand_bands(root, buffer_slot, &state, [header.as_ref(), format.as_ref()])?;
+            let [header_line, mode_line] = crate::display_stats::timed(crate::display_stats::Phase::Bands, || self.expand_bands(root, buffer_slot, &state, [header.as_ref(), format.as_ref()]))?;
             Ok(Bands { header_line, mode_line })
         })();
         self.display_state.building_band = false;

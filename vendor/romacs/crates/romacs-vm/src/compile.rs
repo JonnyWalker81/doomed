@@ -680,6 +680,16 @@ impl Vm {
         matches!(self.slots[slot].function, Value::UNBOUND | Value::NIL)
     }
 
+    /// Whether a call of SLOT's function compiled now must read its cell
+    /// again when reached: a void cell, or an autoload of a function, whose
+    /// file may define a macro instead (Doom's `use-package! :commands' of
+    /// evil-easymotion's `evilem-create').  GNU's eval_sub reads the cell at
+    /// each evaluation of the call.
+    pub(crate) fn function_late(&self, slot: usize) -> bool {
+        let cell = self.slots[slot].function;
+        self.function_void(slot) || (self.autoload_object(cell) && !self.autoload_macro(cell))
+    }
+
     /// SLOT's cell read when reached: a void one takes the call at once, with
     /// no arguments, so its (void-function HEAD) comes before any argument
     /// runs. The caller compiles the call and points the jump returned past it.
@@ -703,8 +713,9 @@ impl Vm {
     /// interpreter reads the cell when it reaches the call, and a head
     /// that became a macro by then (an autoload the body itself installed,
     /// a `defmacro' run after the defun) expands there (eval.c eval_sub).
-    /// Emits that reach-time check: a cell that is now `(macro . F)' or an
-    /// autoload takes F's reach thunk, which compiles F as it stands then.
+    /// Emits that reach-time check: a cell that is now `(macro . F)' takes
+    /// F's reach thunk, which compiles F as it stands then; an autoload is
+    /// loaded first.
     /// Returns the register for F's value and the jump into the plain call,
     /// which the caller points past by `late_macro_join'.
     pub(crate) fn late_macro_guard(&mut self, b: &mut Builder, slot: usize, f: &Form) -> Result<(usize, usize)> {
@@ -731,6 +742,8 @@ impl Vm {
         b.code[not_macro] = Op::Unless(is_macro, b.code.len());
         let is_autoload = is(self, b, "autoload");
         let plain = b.emit(Op::Unless(is_autoload, 0));
+        // eval_sub loads an autoload, then dispatches on what it defined.
+        self.call_registers(b, "autoload-do-load", &[cell, symbol]);
         b.code[to_thunk] = Op::Jump(b.code.len());
         let value = self.reach_thunk(b, f)?;
         b.emit(Op::Move(out, value));

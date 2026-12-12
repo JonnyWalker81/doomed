@@ -965,7 +965,7 @@ impl Vm {
             Object::Bytes(bytes) => {
                 let Some(octet) = value.integer_value().and_then(|c| u8::try_from(c).ok()) else { return false };
                 let Some(byte) = bytes.get_mut(at) else { return false };
-                *byte = octet; self.display_state.string_writes += 1; true
+                *byte = octet; self.display_state.string_written(Some(i)); true
             }
             slot @ (Object::String(_) | Object::RawString(_)) => {
                 let Some(code) = string_write_code(value) else { return false };
@@ -976,7 +976,7 @@ impl Vm {
                     if (old ^ octet) >= 128 { s.refresh_encoding_flags(u32::from(old), code); slot.reclassify_string(); }
                     true
                 } else { aset_string_slow(slot, at, code) };
-                if ok { self.display_state.string_writes += 1; }
+                if ok { self.display_state.string_written(Some(i)); }
                 ok
             }
             Object::CharTable(_) => self.aset_char_table(i, at, value),
@@ -1611,7 +1611,7 @@ impl Vm {
                         if index >= s.len() { return Err("index out of range".into()); }
                         let code = string_write_code(value).ok_or("character required")?;
                         s.set_code(coordinates::CharOffset(index), code)?;
-                        self.display_state.string_writes += 1;
+                        self.display_state.string_written(Some(object));
                     }
                     Object::BoolVector(v) => {
                         if index >= v.len { return Err("index out of range".into()); }
@@ -1629,7 +1629,7 @@ impl Vm {
                         let octet = u8::try_from(code)
                             .map_err(|_| "Attempt to store non-byte value into unibyte string")?;
                         *v.get_mut(index).ok_or("index out of range")? = octet;
-                        self.display_state.string_writes += 1;
+                        self.display_state.string_written(Some(object));
                     }
                     Object::SubCharTable(_)
                     | Object::Float(_)

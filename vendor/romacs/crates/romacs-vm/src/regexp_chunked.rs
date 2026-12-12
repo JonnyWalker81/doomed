@@ -196,6 +196,19 @@ impl<'a> ChunkSearch<'a> {
         (matched, false)
     }
 
+    /// One forward search from ORIGIN, point there, to LIMIT, on CUR, a
+    /// cursor of this search's text kept across searches.
+    pub(crate) fn forward_from(&mut self, cur: &mut Cursor<'a>, pat: &CompiledPattern, syntax: &dyn SyntaxLookup,
+                               rebase: &dyn Fn(usize), origin: usize, limit: usize) -> Option<MatchRegisters> {
+        self.overflow = false;
+        self.point = origin;
+        self.search_forward(cur, Query { pat, syntax, rebase }, origin, limit).filter(|_| !self.overflow).map(|(_, regs)| regs)
+    }
+
+    pub(crate) fn cursor(&self) -> Cursor<'a> {
+        self.text.cursor()
+    }
+
     fn search_forward(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, limit: usize) -> Option<(usize, MatchRegisters)> {
         let mut at = origin;
         while at <= limit {

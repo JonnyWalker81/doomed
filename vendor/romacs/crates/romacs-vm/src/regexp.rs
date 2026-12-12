@@ -824,10 +824,15 @@ impl Vm {
         if !multibyte {
             return place_registers(registers, |byte| Ok(base + (byte - first)));
         }
-        let bytes = match &self.objects[index] {
-            Object::Buffer(t) => t.store_text().bytes(first..last),
+        let text = match &self.objects[index] {
+            Object::Buffer(t) => t.store_text(),
             _ => unreachable!("multibyte buffer required"),
         };
+        // A multibyte buffer that holds ASCII only: a byte is a character.
+        if text.is_ascii() {
+            return place_registers(registers, |byte| Ok(base + (byte - first)));
+        }
+        let bytes = text.bytes(first..last);
         place_registers(registers, |byte| Ok(base + characters_in(&bytes[..byte - first])))
     }
     /// The byte a search of BUFFER going FORWARD (or back) stops at for
@@ -1406,8 +1411,16 @@ impl Vm {
             let prepared = source.map(|source| syntax::VmSyntax::new(self, source));
             let syntax: &dyn regex::SyntaxLookup = match &prepared { Some(prepared) => prepared, None => &regex::DefaultSyntaxLookup };
             let rebase = |base| { if let Some(p) = &prepared { p.set_base(base); } };
+            // A pattern every match of which ends at its trailing `\=`
+            // (`looking-back`) matches only from a start at most its longest
+            // match before point: earlier starts are not tried. GNU tries them
+            // all, back to LIMIT. LIMIT itself still places point on failure.
+            let floor = match (count == -1 && !looking).then(|| regex::point_terminal_max_chars(compiled)).flatten() {
+                Some(chars) => limit.max(origin.saturating_sub(chars.saturating_mul(regex::emacs_char::MAX_MULTIBYTE_LENGTH))),
+                None => limit,
+            };
             let mut search = chunked::ChunkSearch::new(store_text, low, high, origin);
-            let (matched, failed) = search.run_repeat(compiled, syntax, &rebase, looking, count, limit, &mut point);
+            let (matched, failed) = search.run_repeat(compiled, syntax, &rebase, looking, count, floor, &mut point);
             (matched, failed, search.overflow)
         };
         let character = |vm: &Self, byte: usize| vm.regexp_buffer_char(index, byte);
@@ -1448,6 +1461,156 @@ impl Vm {
             Some(position) => Ok(Value::integer(i64::try_from(position).map_err(|e| Fault::Internal(e.to_string()))?)?),
             None => Ok(Value::NIL),
         }
+    }
+    /// thingatpt.el `thing-at-point-looking-at''s loop, at most BUDGET
+    /// rounds of it from point, with the pattern compiled and the syntax
+    /// prepared once: each round as
+    ///
+    ///     (setq prev (point) match (re-search-forward PATTERN BOUND t))
+    ///     (and match (< (match-end 0) OLD)
+    ///          (progn (goto-char (match-beginning 0))
+    ///                 (unless (< prev (point)) (forward-char))))
+    ///
+    /// t when a match ends at or after OLD, nil when the search fails, and
+    /// `more' with point where the next round starts when BUDGET ran out;
+    /// the match data are the last match's, as the searches left them.
+    /// Lisp runs no round itself, and its loop reaches the engine's
+    /// periodic safepoint too rarely for `while-no-input`: a call that ran
+    /// out of rounds asks the engine to poll on its return, as GNU's
+    /// `re-search-forward` would quit at its next `maybe_quit`.
+    pub(crate) fn regexp_looking_at_scan(&mut self, pattern: Value, bound: Value, old: Value, budget: Value)
+        -> std::result::Result<Value, crate::prim::Fault> {
+        self.looking_at_scan(pattern, bound, old, budget).map_err(|fault| match fault {
+            Fault::Signal(name, values) => {
+                let data = self.list_value(&values);
+                crate::prim::Fault::Signal(self.intern(name), data)
+            }
+            Fault::Text(name, text) => {
+                let text = self.allocate_object(Object::String(Box::new(data::LispString::new(&text))));
+                let data = self.list_value(&[text]);
+                crate::prim::Fault::Signal(self.intern(name), data)
+            }
+            Fault::Wrong(predicate, value) => crate::prim::Fault::Wrong(predicate, value),
+            Fault::Internal(text) => crate::prim::Fault::Error(text),
+        })
+    }
+    fn looking_at_scan(&mut self, pattern: Value, bound: Value, old: Value, budget: Value) -> SearchResult<Value> {
+        if !self.regexp_stringp(pattern) {
+            return Err(Fault::Wrong("stringp", pattern));
+        }
+        let old = self.regexp_int(old)?;
+        let budget = usize::try_from(self.regexp_int(budget)?).unwrap_or(0).max(1);
+        let buffer = self.regexp_search_buffer()?;
+        let SearchBuffer { index, point: origin, multibyte, .. } = buffer;
+        let (low, high) = (buffer.accessible.start, buffer.accessible.end);
+        let limit = if bound == Value::NIL { high } else { self.regexp_bound(&buffer, bound, true)? };
+        let old = {
+            let before = usize::try_from(old - 1).unwrap_or(0);
+            let byte = match &self.objects[index] {
+                Object::Buffer(t) if before < t.len_chars() => t.byte_of_char(CharOffset(before))?.0,
+                Object::Buffer(t) => t.len_bytes(),
+                _ => before,
+            };
+            byte.clamp(low, high)
+        };
+        let folded = self.regexp_case_fold()?;
+        let key = if folded { Translation::Standard } else { Translation::None };
+        let (id, source) = match self.regexp_plain_hit(pattern, false, key, multibyte) {
+            Some(id) => (id, None),
+            None => {
+                let source = self.regexp_syntax_of(index, None)?;
+                (self.regexp_compiled_string(pattern, multibyte, false, folded, &source)?, Some(source))
+            }
+        };
+        let armed = self.arm_regexp_quit();
+        let mut point = origin;
+        // The last match, and how the rounds ended: Some(found) when a
+        // search failed (false) or a match reached OLD (true).
+        let (last, ended, overflow, wrong_side, end_of_buffer) = {
+            let compiled = self.regexp_cached(id)?;
+            let text = self.buffer_store_text(index);
+            let prepared = source.map(|source| syntax::VmSyntax::new(self, source));
+            let syntax: &dyn regex::SyntaxLookup = match &prepared { Some(prepared) => prepared, None => &regex::DefaultSyntaxLookup };
+            let rebase = |base| { if let Some(p) = &prepared { p.set_base(base); } };
+            let next_char = |at: usize| match &self.objects[index] {
+                Object::Buffer(t) => t.char_of_byte(ByteOffset(at)).and_then(|c| t.byte_of_char(CharOffset(c.0 + 1))).map(|b| b.0),
+                _ => Ok(at + 1),
+            };
+            // A search from a match's start finds that match again unless
+            // the pattern reads point: the round that would repeat it is
+            // taken as done.
+            let repeats = !regex::pattern_reads_point(compiled);
+            let mut search = chunked::ChunkSearch::new(text, low, high, point);
+            let mut cur = search.cursor();
+            let (mut last, mut ended, mut overflow, mut wrong_side, mut end_of_buffer) = (None::<MatchRegisters>, None, false, false, false);
+            let mut rounds = 0;
+            while rounds < budget {
+                rounds += 1;
+                if point > limit {
+                    wrong_side = true;
+                    break;
+                }
+                let prev = point;
+                let found = search.forward_from(&mut cur, compiled, syntax, &rebase, point, limit);
+                if search.overflow {
+                    overflow = true;
+                    break;
+                }
+                let Some(registers) = found else {
+                    ended = Some(false);
+                    break;
+                };
+                let (start, end) = (register(registers.start[0]).unwrap_or(point), register(registers.end[0]).unwrap_or(point));
+                point = end;
+                last = Some(registers);
+                if end >= old {
+                    ended = Some(true);
+                    break;
+                }
+                point = start;
+                if prev < point {
+                    if !repeats || rounds >= budget {
+                        continue;
+                    }
+                    // The next round's search, from START, and its goto.
+                    rounds += 1;
+                    if point > limit {
+                        wrong_side = true;
+                        break;
+                    }
+                }
+                if point >= high {
+                    end_of_buffer = true;
+                    break;
+                }
+                point = next_char(point)?;
+            }
+            (last, ended, overflow, wrong_side, end_of_buffer)
+        };
+        self.regexp_quit(armed)?;
+        if overflow {
+            return Err(Fault::Text("error", regex::MATCHER_OVERFLOW_MESSAGE.into()));
+        }
+        if let Some(mut registers) = last
+            && !self.regexp_preserve() {
+            self.place_buffer_registers(index, multibyte, &mut registers)?;
+            self.regexp_save(&registers, true);
+        }
+        if wrong_side {
+            return Err(Fault::Text("error", "Invalid search bound (wrong side of point)".into()));
+        }
+        if end_of_buffer {
+            return Err(Fault::Signal("end-of-buffer", vec![]));
+        }
+        self.put_point(index, ByteOffset(point)).map_err(|_| Fault::Internal("point".into()))?;
+        Ok(match ended {
+            Some(true) => Value::TRUE,
+            Some(false) => Value::NIL,
+            None => {
+                self.request_poll();
+                self.intern("more")
+            }
+        })
     }
     pub(super) fn regexp_call(
         &mut self,

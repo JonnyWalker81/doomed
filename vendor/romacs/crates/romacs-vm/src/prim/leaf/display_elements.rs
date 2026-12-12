@@ -436,7 +436,7 @@ impl<'l, 'a> Source<'l, 'a> {
     /// A string's characters with its own invisible and, unless it came
     /// from a display property, display properties.
     fn string(&mut self, string: Value, origin: Origin) -> R<()> {
-        self.leaf.vm.note_string();
+        self.leaf.vm.note_string(Some(string));
         let (chars, unibyte) = self.string_chars(string)?;
         if self.look.unibyte_via_language && unibyte && chars.iter().any(|&(_, c)| c > 0x7f) {
             return Err(unsupported("of a unibyte string with `unibyte-display-via-language-environment'"));

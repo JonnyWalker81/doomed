@@ -13,6 +13,11 @@ impl Leaf<'_> {
     pub(crate) fn match_data_restore(&mut self, saved: Value, buffer: Value) -> std::result::Result<(), Fault> {
         self.vm.match_data_restore(saved, buffer).map_err(Fault::Error)
     }
+    /// `romacs--looking-at-scan' (prims/search.rs): thingatpt's loop, in
+    /// rounds (`Vm::regexp_looking_at_scan`).
+    pub(crate) fn looking_at_scan(&mut self, pattern: Value, bound: Value, old: Value, budget: Value) -> std::result::Result<Value, Fault> {
+        self.vm.regexp_looking_at_scan(pattern, bound, old, budget)
+    }
     /// error (): MESSAGE through `format-message', as `text-quoting-style'
     /// renders its quotes.
     fn formatted_error(&mut self, message: &str) -> Fault {

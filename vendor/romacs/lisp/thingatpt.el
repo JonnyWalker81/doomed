@@ -676,12 +676,17 @@ back from point."
          prev match)
     (save-excursion
       (goto-char beg)
-      (while (and (setq prev (point)
-                        match (re-search-forward regexp end t))
-                  (< (match-end 0) old))
-        (goto-char (match-beginning 0))
-        ;; Avoid inflooping when `regexp' matches the empty string.
-        (unless (< prev (point)) (forward-char))))
+      (if inhibit-changing-match-data
+          (while (and (setq prev (point)
+                            match (re-search-forward regexp end t))
+                      (< (match-end 0) old))
+            (goto-char (match-beginning 0))
+            ;; Avoid inflooping when `regexp' matches the empty string.
+            (unless (< prev (point)) (forward-char)))
+        ;; The same loop natively, a batch of rounds a call; quits are
+        ;; polled between calls.
+        (while (eq (setq match (romacs--looking-at-scan regexp end old 8192))
+                   'more))))
     (and match (<= (match-beginning 0) old (match-end 0)))))
 
 

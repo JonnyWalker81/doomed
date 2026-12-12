@@ -30,7 +30,10 @@ def environment(emacs="neomacs"):
            "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
            "XDG_DATA_HOME": str(home / ".local/share"), "XDG_STATE_HOME": str(home / ".local/state"),
            # site-start.el first, then the default load-path (the empty element).
-           "EMACSLOADPATH": f"{SITE}:"}
+           # GNU here is nix's emacsWithPackages, whose site-lisp subdirs.el
+           # puts its own directory first; ours comes after it and its
+           # subdirs.el moves it back in front, so our site-start.el wins.
+           "EMACSLOADPATH": f"{SITE}:" if emacs == "neomacs" else f":{SITE}"}
     if emacs == "neomacs":
         env["ROMACS_RUNTIME_ROOT"] = os.environ.get("ROMACS_RUNTIME_ROOT", str(REPO / "vendor/romacs"))
         # The world store defaults under XDG_CACHE_HOME, the sandbox's here.
@@ -58,6 +61,13 @@ def _prepare():
     stray = batch.SANDBOX_HOME / ".emacs.d"
     if stray.is_dir() and not stray.is_symlink():
         shutil.rmtree(stray)
+    # The user's tools (fd for SPC SPC, git, rg) are on PATH through
+    # ~/.nix-profile/bin, which the config's exec-path-from-shell takes
+    # from a login shell run under the sandbox HOME: the same link here.
+    profile = Path.home() / ".nix-profile"
+    link = batch.SANDBOX_HOME / ".nix-profile"
+    if profile.exists() and not link.is_symlink():
+        link.symlink_to(profile)
     # treemacs's saved workspaces name projects under the user's home; one the
     # sandbox HOME lacks stops startup at a prompt, as it would the user's.
     persist = batch.EMACSDIR / ".local/cache/treemacs-persist"

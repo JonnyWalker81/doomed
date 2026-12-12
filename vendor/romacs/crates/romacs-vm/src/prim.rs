@@ -975,7 +975,7 @@ mod leaf {
         }
         pub fn clear_string(&mut self, value: Value) -> std::result::Result<Value, Fault> {
             if Vm::image_value(value) { return Err(self.read_only(value)); }
-            self.vm.display_state.string_writes += 1;
+            self.vm.display_state.string_written(value.object_index().ok());
             let bytes=self.string_view(value)?.bytes.len();
             // The old text is wiped where it lies, not only replaced.
             let i = self.writable_object(value)?;
@@ -1039,7 +1039,7 @@ mod leaf {
         }
         pub fn fill_string(&mut self, value: Value, code: u32) -> std::result::Result<Value, Fault> {
             if Vm::image_value(value) { return Err(self.read_only(value)); }
-            self.vm.display_state.string_writes += 1;
+            self.vm.display_state.string_written(value.object_index().ok());
             let view = self.string_view(value)?;
             let mut bytes = Vec::new();
             if view.multibyte {

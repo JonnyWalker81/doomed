@@ -47,6 +47,9 @@
     (if (frame-live-p (alist-get 'parent-frame parameters))
         (romacs--create-frame parameters)
       (error "neomacs shows one top-level frame on a terminal")))
+  ;; frame.c syms_of_frame: GNU 31 says so, and corfu shows its popup in a
+  ;; child frame only then (`corfu--popup-support-p').
+  (provide 'tty-child-frames)
   ;; term.c init_tty: a terminal's speed, which isearch and others consult.
   (setq baud-rate 38400)
   ;; startup.el command-line: the delayed settings take their standard

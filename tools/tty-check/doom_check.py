@@ -89,13 +89,23 @@ class Doom:
             if chunk == "\x1b":
                 self.s.settle(quiet=0.4, timeout=5)
 
-    def lisp(self, expr, timeout=20.0):
-        """EXPR's value printed, evaluated by M-: in the selected window's buffer."""
+    def quit(self):
+        """One C-g once the screen is quiet.  A second C-g while the first is
+        still pending is GNU's emergency escape on a terminal (\"Abort (and
+        dump core)?\"), which a C-g sent while Doom is busy would be."""
+        self.s.settle(quiet=0.3, timeout=5)
+        self.keys("\x07")
+        self.s.settle(quiet=0.2, timeout=3)
+
+    def lisp(self, expr, timeout=20.0, quit=True):
+        """EXPR's value printed, evaluated by M-: in the selected window's
+        buffer; QUIT nil keeps the current state (Doom's C-g leaves insert state)."""
         self.queries += 1
         out = os.path.join(work(self.emacs), f"q{os.getpid()}-{self.queries}")
         if os.path.exists(out):
             os.remove(out)
-        self.keys("\x07")
+        if quit:
+            self.quit()
         self.s.send("\x1b:" + f'(with-temp-file "{out}" (prin1 (with-current-buffer (window-buffer (selected-window)) {expr}) (current-buffer)))' + "\r")
         end = time.monotonic() + timeout
         while not os.path.exists(out) or os.path.getsize(out) == 0 and time.monotonic() < end - timeout / 2:
@@ -112,16 +122,27 @@ class Doom:
     def lacks(self, text, what, timeout=5.0):
         self.expect(lambda sc: text not in sc.text(), what, timeout)
 
+    def reset(self):
+        """The state each workflow starts from: normal state, no prompt, one window."""
+        self.quit()
+        self.keys("\x1b")
+        self.lisp("(let ((ignore-window-parameters t)) (delete-other-windows) (length (window-list)))")
+
     def visit(self, path):
+        """PATH in the selected window.  A file's first major mode loads its
+        packages then: GNU took 5 to 45 s for the first Org file here."""
         self.keys("\x1b", ":e " + path + "\r")
-        self.expect(lambda sc: os.path.basename(path) in mode_rows(sc), f"{path} never became the shown buffer")
+        self.expect(lambda sc: os.path.basename(path) in mode_rows(sc), f"{path} never became the shown buffer", timeout=60)
         self.s.settle()
 
     def line(self):
         return int(self.lisp("(line-number-at-pos)"))
 
     def close(self):
+        """Ends the session, its bytes kept in the work directory for a replay."""
         self.s.close()
+        with open(os.path.join(work(self.emacs), "session.raw"), "wb") as f:
+            f.write(self.s.raw)
 
 
 def mode_rows(screen):
@@ -142,7 +163,11 @@ BLOCK, BAR = (0, 1, 2), (5, 6)
 
 
 def check_startup(d, root):
-    """doom-modeline, the user's theme, relative line numbers."""
+    """The sandbox's guards, doom-modeline, the user's theme, relative line numbers."""
+    # tools/doom-tty/site-start.el loaded: without it the user's config
+    # reaches outside the sandbox (the keychain, Copilot's login).
+    if d.lisp("(and (advice-member-p 'doom-sandbox 'copilot-login) t)") != "t":
+        raise Failed("the sandbox's site-start.el guards are not installed")
     d.visit(os.path.join(root, "evil.txt"))
     state = d.lisp("(list (bound-and-true-p doom-modeline-mode) custom-enabled-themes display-line-numbers)")
     if not state.startswith("(t ") or "nordic" not in state or not state.endswith(" relative)"):
@@ -159,7 +184,18 @@ def check_evil(d, root):
     if d.s.screen.cursor_shape not in BLOCK:
         raise Failed(f"normal state's cursor is shape {d.s.screen.cursor_shape}, not a block")
     d.keys("i")
-    d.expect(lambda sc: sc.cursor_shape in BAR, "insert state's cursor is not a bar")
+    if d.lisp("(list evil-state cursor-type)", quit=False) != "(insert bar)":
+        raise Failed("i did not enter insert state with evil's bar cursor-type")
+    # GNU's terminal frames draw no `cursor-type' (they write no DECSCUSR,
+    # and the user's init.el has no :os tty for evil-terminal-cursor-changer):
+    # its cursor stays a block.  neomacs draws `cursor-type' (tty_check.py's
+    # minibuffer check), the bar a GUI Doom shows.
+    if d.emacs == "gnu":
+        d.s.settle()
+        if d.s.screen.cursor_shape not in BLOCK:
+            raise Failed(f"GNU drew insert state's cursor as shape {d.s.screen.cursor_shape}")
+    else:
+        d.expect(lambda sc: sc.cursor_shape in BAR, "insert state's cursor is not a bar")
     d.keys("\x1b")
     d.expect(lambda sc: sc.cursor_shape in BLOCK, "ESC left the bar cursor")
     row = d.s.screen.row
@@ -194,8 +230,27 @@ def check_evil(d, root):
     d.s.settle()
     with open(path) as f:
         saved = f.read()
-    if not saved.startswith("omega omega gamma\n") or not saved.endswith("last line\nomega omega gamma\n"):
+    # G left point on the empty line after the final newline, and evil's
+    # linewise `p' opens a line after it (`evil-yank-line-handler'), as GNU does.
+    if not saved.startswith("omega omega gamma\n") or not saved.endswith("last line\n\nomega omega gamma\n"):
         raise Failed(f":w saved {saved!r}")
+
+
+def check_easymotion(d, root):
+    """Doom loads evil-easymotion in idle time; g s j labels the lines below
+    with avy, and the second label jumps two lines."""
+    d.visit(os.path.join(root, "evil.txt"))
+    deadline = time.monotonic() + 60
+    while d.lisp("(featurep 'evil-easymotion)") != "t":
+        if time.monotonic() > deadline:
+            failure = d.lisp("(with-current-buffer \"*Messages*\" (and (string-match \"Failed to load deferred package evil-easymotion.*\" (buffer-string)) (match-string 0 (buffer-string))))")
+            raise Failed(f"evil-easymotion never loaded: {failure}")
+        d.s.pump(1)
+    d.keys("\x1b", "gg", "gs", "j")
+    d.s.settle()
+    d.keys("s")
+    if d.line() != 3:
+        raise Failed(f"g s j, s reached line {d.line()}, not 3\n{d.s.screen.dump()}")
 
 
 def check_leader(d, root):
@@ -203,21 +258,21 @@ def check_leader(d, root):
     d.visit(os.path.join(root, "evil.txt"))
     d.keys("\x1b", " ")
     d.expect(lambda sc: "+buffer" in sc.text() and "+file" in sc.text(), "SPC showed no which-key popup", timeout=5)
-    d.keys("\x07")
+    d.quit()
     d.keys("\x1b", " f", "f")
     d.expect(has("Find file"), "SPC f f opened no find-file prompt")
     d.keys("notes")
     d.expect(lambda sc: "notes.org" in sc.lines()[-1] or sum("notes.org" in l for l in sc.lines()) >= 1, "find-file listed no notes.org")
-    d.keys("\x07", "\x07")
+    d.quit()
     d.keys("\x1b", " b", "b")
     d.expect(lambda sc: re.search(r"[Ss]witch to", sc.text()), "SPC b b opened no buffer switcher")
     d.expect(has("evil.txt"), "SPC b b listed no evil.txt")
-    d.keys("\x07", "\x07")
+    d.quit()
     d.keys("\x1b", " ", " ")
     d.expect(has("Fd"), "SPC SPC opened no consult-fd prompt")
     d.keys("code")
     d.expect(has("code.el"), "consult-fd found no code.el", timeout=10)
-    d.keys("\x07", "\x07")
+    d.quit()
 
 
 def check_mx(d, root):
@@ -225,14 +280,13 @@ def check_mx(d, root):
     d.expect(has("M-x"), "M-x opened no prompt")
     d.keys("wri fil")
     d.expect(has("write-file"), "orderless did not match write-file from `wri fil'")
-    d.keys("\x07", "\x07")
+    d.quit()
 
 
 def check_windows(d, root):
     d.visit(os.path.join(root, "evil.txt"))
-    d.keys("\x1b", "\x17o")
     before = int(d.lisp("(length (window-list))"))
-    d.keys("\x17v")
+    d.keys("\x1b", "\x17v")
     d.keys("\x17s")
     after = int(d.lisp("(length (window-list))"))
     if after != before + 2:
@@ -248,10 +302,16 @@ def check_windows(d, root):
     d.keys("\x0b" if back[1] > 0 else "\x0a")
     if edges()[1] == back[1]:
         raise Failed("C-k/C-j stayed in the window")
-    # Doom's popups are side windows, which `delete-other-windows' keeps.
+    # Doom binds C-w o to `doom/window-enlargen': the window grows, the
+    # others stay.  C-w C-o is evil's `delete-other-windows'.
+    area = "(* (window-total-width) (window-total-height))"
+    small = int(d.lisp(area))
     d.keys("\x17o")
+    if int(d.lisp("(length (window-list))")) != before + 2 or int(d.lisp(area)) <= small:
+        raise Failed(f"C-w o did not enlarge the window among the splits\n{d.s.screen.dump()}")
+    d.keys("\x17\x0f")
     if int(d.lisp("(length (window-list))")) != before:
-        raise Failed("C-w o left the split windows")
+        raise Failed(f"C-w C-o left the split windows\n{d.s.screen.dump()}")
 
 
 def check_magit(d, root):
@@ -271,6 +331,32 @@ def check_magit(d, root):
     d.expect(lambda sc: "evil.txt" in mode_rows(sc) and "Staged changes" not in sc.text(), "q left magit")
 
 
+def check_magit_commit(d, root):
+    """c c edits the message through with-editor's emacsclient, found
+    without a warning; C-c C-c commits."""
+    warning = d.lisp("(and (get-buffer \"*Warnings*\") (with-current-buffer \"*Warnings*\" (string-match-p \"Emacsclient\" (buffer-string))))")
+    if warning != "nil":
+        raise Failed("with-editor warned that it found no Emacsclient")
+    with open(os.path.join(root, "notes.org"), "a") as f:
+        f.write("* Added for the commit\n")
+    d.visit(os.path.join(root, "evil.txt"))
+    d.keys("\x1b", " g", "g")
+    d.expect(has("Unstaged changes"), "SPC g g showed no unstaged changes", timeout=20)
+    d.keys("S")
+    # magit asks first when the index already holds changes (the magit check's).
+    if d.s.wait_for(has("Stage all changes? (y or n)"), 3):
+        d.keys("y")
+    d.expect(lambda sc: "Staged changes" in sc.text() and "Unstaged changes" not in sc.text(), "S staged nothing", timeout=10)
+    d.keys("c", "c")
+    # git-commit's first buffer loads its modes: GNU took 24 s here.
+    d.expect(lambda sc: "COMMIT_EDITMSG" in mode_rows(sc), "c c opened no commit message", timeout=60)
+    d.keys("\x1b", "i", "doom-check commit", "\x1b", "\x03", "\x03")
+    log = lambda: subprocess.run(["git", "-C", root, "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+    if not d.s.wait_for(lambda sc: log() == "doom-check commit", 60):
+        raise Failed(f"C-c C-c made no commit: the last is {log()!r}\n{d.s.screen.dump()}")
+    d.keys("q")
+
+
 def check_org(d, root):
     d.visit(os.path.join(root, "notes.org"))
     d.keys("\x1b", "gg", "\t")
@@ -282,14 +368,20 @@ def check_org(d, root):
     d.keys(" m", "t")
     if d.s.wait_for(has("[t]"), 2):
         d.keys("t")
-    d.expect(lambda sc: re.search(r"\* (TODO|\[ \]|\S+) Task|TODO Task", sc.text()), "SPC m t put no TODO on Task")
+    # org-modern draws the keyword padded (" TODO  Task") once it refontifies.
+    d.expect(lambda sc: re.search(r"TODO\s+Task", sc.text()), "SPC m t put no TODO on Task")
+    state = d.lisp("(save-excursion (goto-char (point-min)) (re-search-forward \"^\\\\* .*Task\") (substring-no-properties (or (org-get-todo-state) \"\")))")
+    if state != '"TODO"':
+        raise Failed(f"Task's TODO state is {state}")
 
 
 def check_corfu(d, root):
     d.visit(os.path.join(root, "code.el"))
     d.keys("\x1b", "G", "o", "(with-cur")
     d.expect(lambda sc: "with-current-buffer" in sc.text(), "no corfu popup offered with-current-buffer", timeout=5)
-    d.keys("\r")
+    # Doom's RET takes a candidate only once one is selected
+    # (`+corfu-want-ret-to-confirm'); C-n selects the first, the shortest.
+    d.keys("\x0e", "\r")
     d.keys("\x1b")
     if "(with-current-buffer" not in d.lisp("(buffer-string)"):
         raise Failed("RET did not insert the candidate")
@@ -304,7 +396,8 @@ def check_quit(d, root):
         d.keys("y")
         if "yes or no" in d.s.screen.lines()[-1]:
             d.keys("es\r")
-    status = d.s.reap(block=True, timeout=10)
+    # GNU's kill-emacs hooks took 9.5 s here after a bare start.
+    status = d.s.reap(block=True, timeout=60)
     if status != 0:
         raise Failed(f":q exited {status}\n{d.s.screen.dump()}")
     if d.s.screen.alt is not None:
@@ -312,8 +405,8 @@ def check_quit(d, root):
 
 
 WORKFLOWS = {
-    "startup": check_startup, "evil": check_evil, "leader": check_leader, "m-x": check_mx,
-    "windows": check_windows, "magit": check_magit, "org": check_org, "corfu": check_corfu,
+    "startup": check_startup, "evil": check_evil, "easymotion": check_easymotion, "leader": check_leader, "m-x": check_mx,
+    "windows": check_windows, "magit": check_magit, "magit-commit": check_magit_commit, "org": check_org, "corfu": check_corfu,
     "quit": check_quit,
 }
 
@@ -373,9 +466,7 @@ def main():
                     print(f"FAIL {name}: the session exited {d.s.status}")
                     failed += 1
                     continue
-                failed += not run(name, WORKFLOWS[name], {}, d, root)
-                if name != "quit":
-                    d.keys("\x07", "\x1b", "\x07")
+                failed += not run(name, lambda: (d.reset(), WORKFLOWS[name](d, root)), {})
         finally:
             d.close()
     if not args.only or "planted-config-error" in args.only:

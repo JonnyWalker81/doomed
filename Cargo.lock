@@ -931,6 +931,7 @@ dependencies = [
  "romacs-display-protocol",
  "romacs-layout",
  "romacs-layout-input",
+ "romacs-regex",
  "romacs-vm",
  "rustc-hash",
  "serde_json",
