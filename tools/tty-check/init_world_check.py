@@ -76,6 +76,9 @@ def config_with(marker):
 
 def setup():
     shutil.rmtree(WORK, ignore_errors=True)
+    listed = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), ".cache/neomacs/preload-features.el")
+    if os.path.exists(listed):
+        os.remove(listed)
     os.makedirs(STORE)
     os.makedirs(SITE)
     for d in ("dir1", "dir2"):
@@ -248,6 +251,24 @@ def run_checks(planted):
     expect("cold start", session("dir1", "dir1.txt"), False, "A", "dir1", "dir1.txt")
     builders_idle()
     expect("warm start", session("dir1", "dir1.txt"), True, "A", "dir1", "dir1.txt")
+    # The first restored session lists what startup loaded that the image
+    # lacked and has it rebuilt with them; the next ones find nothing new.
+    builders_idle()
+    listed = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), ".cache/neomacs/preload-features.el")
+    if not os.path.exists(listed):
+        raise Failed(f"the first restored session listed no startup loads in {listed}")
+    # Loading those can make startup load a few more: the list settles
+    # within a few rounds, each one a restored session and a rebuild.
+    for round in range(1, 6):
+        before = open(listed).read()
+        expect(f"warm start, startup loads in the image (round {round})", session("dir1", "dir1.txt"), True, "A", "dir1", "dir1.txt")
+        builders_idle()
+        after = open(listed).read()
+        if after == before:
+            break
+        print(f"     round {round} listed more: {after[len(before) - 1:-1].strip()}", flush=True)
+    else:
+        raise Failed("the list of startup loads did not settle in 5 rounds")
     config_keyed()
     if planted == "stale-state":
         real_session(True)
@@ -269,6 +290,23 @@ def run_checks(planted):
         raise Failed("the last session's history is not in the restored session's")
     print("PASS history: the last session's minibuffer history is restored", flush=True)
     real_session(False)
+    # A file made and removed in the home directory changes that
+    # directory's modification time, as a shell's history lock or any
+    # other program does between two launches: nothing init asked of the
+    # directory.  (A name that stays is another matter here: the config
+    # visits an Org file while it loads, and projectile lists every
+    # directory above it for a project marker.)
+    stray = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), f".neomacs-check-stray-{os.getpid()}")
+    open(stray, "w").close()
+    os.remove(stray)
+    expect("the home directory's modification time changed", session("dir1", "dir1.txt"), True, "A", "dir1", "dir1.txt")
+    # A terminal's per-window variable is the session's own: no part of
+    # the image's key, and the session sees its own value.
+    for block in ("block:one", "block:two"):
+        got, seen = session("dir1", "dir1.txt", {"REX_BLOCK": block}, lisp='(getenv "REX_BLOCK")')
+        expect(f"per-window variable {block}", got, True, "A", "dir1", "dir1.txt")
+        if block not in seen:
+            raise Failed(f"the restored session's REX_BLOCK is {seen}, not {block}")
     expect("environment changed", session("dir1", "dir1.txt", {"NEOMACS_CHECK_VALUE": "x"}), False, "A", "dir1", "dir1.txt", env="x")
     builders_idle()
     expect("environment kept", session("dir1", "dir1.txt", {"NEOMACS_CHECK_VALUE": "x"}), True, "A", "dir1", "dir1.txt", env="x")

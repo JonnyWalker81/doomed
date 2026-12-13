@@ -464,7 +464,9 @@ impl Vm {
             let high = b.char_end_at(at.end);
             b.char_start_before(at.start).max(r.start.0)..high.min(r.end.0)
         };
-        let keys: Vec<Value> = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].into_iter().map(|k| self.known_symbol(k)).collect();
+        if self.line_prefix_variable(buffer) { return Ok(false); }
+        let mut keys: Vec<Value> = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].into_iter().map(|k| self.known_symbol(k)).collect();
+        keys.extend(self.prefix_symbols());
         Ok(keys.into_iter().all(|key| self.char_property_absent(buffer, key, around.clone())))
     }
 

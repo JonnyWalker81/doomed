@@ -814,12 +814,12 @@ fn newer_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     // file_attribute_errno: a missing file is no error.
     let missing = |e: &std::io::Error| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR));
     let modified = |m: &std::fs::Metadata| { use std::os::unix::fs::MetadataExt; (m.mtime(), m.mtime_nsec()) };
-    let first = match host::metadata(super::fileio::file_name_path(cx, absname1)?) {
+    let first = match host::metadata_timed(super::fileio::file_name_path(cx, absname1)?) {
         Ok(m) => modified(&m),
         Err(e) if missing(&e) => return Ok(Step::Done(Value::NIL)),
         Err(e) => return Err(errno(cx, "Getting attributes", &[absname1], e)),
     };
-    let second = match host::metadata(super::fileio::file_name_path(cx, absname2)?) {
+    let second = match host::metadata_timed(super::fileio::file_name_path(cx, absname2)?) {
         Ok(m) => modified(&m),
         Err(e) if missing(&e) => return Ok(Step::Done(Value::TRUE)),
         Err(e) => return Err(errno(cx, "Getting attributes", &[absname2], e)),

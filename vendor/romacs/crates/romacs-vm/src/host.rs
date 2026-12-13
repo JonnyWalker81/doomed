@@ -55,9 +55,9 @@ pub(crate) use env::RUNTIME_EPOCH;
 pub use fs::{
     DirEntry, FsUsage, Ids, Input, Probe, ReadDir, absolute, access, canonicalize, chmod, clone_file, close_file, create_dir, create_dir_all,
     directory_flags, entry_type, fchown, file_metadata, filesystem_type, hard_link, inotify_add_watch, inotify_init, inotify_read,
-    inotify_rm_watch, metadata, names_working_directory, open_child_input, open_input, open_output, posix_acl, probe, random_source, read_dir,
+    inotify_rm_watch, metadata, metadata_timed, names_working_directory, open_child_input, open_input, open_output, posix_acl, probe, random_source, read_dir,
     read_file, read_link, read_to_string, remove_dir, remove_file, rename, rename_noreplace, set_posix_acl, set_times, statvfs, symlink,
-    symlink_metadata, sync_all, sync_dir, temp_file, truncate, write,
+    symlink_metadata, symlink_metadata_timed, sync_all, sync_dir, temp_file, truncate, write,
 };
 
 pub use inspect::{

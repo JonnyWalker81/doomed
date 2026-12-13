@@ -69,6 +69,17 @@ pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
     }
 }
 
+/// `neomacs --init-world-refresh COLS ROWS` (init_world.rs).
+pub fn refresh_init_world(store: Option<std::path::PathBuf>, cols: u16, rows: u16) {
+    let refresher = std::thread::Builder::new()
+        .name("neomacs-evaluator".into())
+        .stack_size(super::EVALUATOR_STACK_SIZE)
+        .spawn(move || init_world::refresh(store, cols, rows));
+    if let Ok(thread) = refresher {
+        let _ = thread.join();
+    }
+}
+
 /// `neomacs --world-store STORE --init-world-build COLS ROWS`: the init
 /// world's builder (init_world.rs), started by a launch, on an evaluator
 /// thread with the session's stack.

@@ -101,6 +101,7 @@ struct Look {
     raw_hex: bool,
     glyphless: Value,
     unibyte_via_language: bool,
+    line_prefix: Value,
 }
 
 /// Steps of generating elements between the iterator's polls.
@@ -134,11 +135,17 @@ pub(super) struct Source<'l, 'a> {
     polls: u32,
     /// Which ASCII characters show as themselves (`plain_run'), once asked.
     plain: Option<[bool; 128]>,
+    /// The buffer may give its lines a prefix (`line-prefix'): each
+    /// newline is then a stop, and the next position starts a line.
+    prefixes: bool,
+    /// The next position starts a line: its prefix is due before anything
+    /// else there (xdisp.c handle_line_prefix).
+    line_start: bool,
 }
 
 #[derive(Clone, Copy)]
 struct Syms {
-    display: Value, invisible: Value, before: Value, after: Value, priority: Value,
+    display: Value, invisible: Value, before: Value, after: Value, priority: Value, line_prefix: Value,
     space: Value, when: Value, disable_eval: Value, margin: Value,
     left_margin: Value, right_margin: Value, left_fringe: Value, right_fringe: Value, image: Value, surface: Value, tree: Value,
     slice: Value, space_width: Value, height: Value, raise: Value, min_width: Value, width: Value,
@@ -168,8 +175,14 @@ impl<'l, 'a> Source<'l, 'a> {
         let look = Look::new(leaf)?;
         let byte = leaf.buffer_byte(view.buffer, start)?;
         let rule = leaf.vm.width_rule().map_err(Fault::Error)?;
+        let key = crate::properties::Key::of(syms.line_prefix).map(crate::store_val::store_key);
+        let text = leaf.vm.shown_text(view.buffer).map_err(Fault::Error)?;
+        let prefixes = look.line_prefix != Value::NIL || key.is_some_and(|k| text.store().has_prop_key(k))
+            || leaf.vm.overlay_store(view.buffer).is_some_and(|s| !s.overlay_values.is_empty());
+        let line_start = prefixes && (start <= view.begv || byte > 0 && text.chunk_from(byte - 1).first() == Some(&b'\n'));
         Ok(Source { leaf, view, look, syms, slots: vec![], next: start, byte, run_end: start, stop_due: true,
-            pre: None, ended: false, lnum_added: false, rule, images: vec![], trees: vec![], polls: 0, plain: None })
+            pre: None, ended: false, lnum_added: false, rule, images: vec![], trees: vec![], polls: 0, plain: None,
+            prefixes, line_start })
     }
 
     /// Between steps of generating elements, which can walk far inside one
@@ -216,6 +229,8 @@ impl<'l, 'a> Source<'l, 'a> {
         if let Some(plain) = self.plain { return Ok(plain); }
         let mut plain = [false; 128];
         for c in (0x20..0x7f).chain([0x09, 0x0a]) { plain[c as usize] = self.glyphless(c)?.is_none(); }
+        // A newline is a stop where the next line may have a prefix.
+        if self.prefixes { plain[0x0a] = false; }
         self.plain = Some(plain);
         Ok(plain)
     }
@@ -275,6 +290,7 @@ impl<'l, 'a> Source<'l, 'a> {
         self.next += 1;
         self.byte += crate::lstring::char_string(c, &mut [0; 5]);
         if self.pre.is_none() { self.pre = Some(pos); }
+        if c == 0x0a && self.prefixes { (self.line_start, self.stop_due) = (true, true); }
         let origin = Origin { charpos: pos, string: Value::NIL, strpos: None, from_display: false, text_area: true,
             whitespace_under: matches!(c, 0x20 | 0x09) };
         self.character(c, origin)
@@ -291,6 +307,7 @@ impl<'l, 'a> Source<'l, 'a> {
         let p = self.next;
         self.stop_due = false;
         if self.pre.is_none() { self.pre = Some(p); }
+        if std::mem::take(&mut self.line_start) { self.line_prefix(p)?; }
         if p < self.view.zv {
             let (spec, overlay) = self.property(p, self.syms.display)?;
             if spec != Value::NIL && let Some(replacement) = self.display_spec(spec, false, false)? {
@@ -329,6 +346,23 @@ impl<'l, 'a> Source<'l, 'a> {
         let boundary = self.leaf.vm.next_property_boundary(self.view.buffer, ByteOffset(self.byte), ByteOffset(zv_byte))
             .map_err(Fault::Error)?;
         self.run_end = (self.text().char_of_byte(boundary).map_err(Fault::Error)?.0 as i64 + 1).max(p + 1);
+        Ok(())
+    }
+
+    /// xdisp.c handle_line_prefix for the line starting at P: the
+    /// `line-prefix' property there, else the variable, a string or a
+    /// display spec shown before anything else of the line.
+    fn line_prefix(&mut self, p: i64) -> R<()> {
+        let mut prefix = if p < self.view.zv { self.property(p, self.syms.line_prefix)?.0 } else { Value::NIL };
+        if prefix == Value::NIL { prefix = self.look.line_prefix; }
+        if prefix == Value::NIL { return Ok(()); }
+        let under = self.buffer_whitespace(p)?;
+        if self.nonempty_string(prefix) {
+            return self.string(prefix, Origin { charpos: p, string: prefix, strpos: None, from_display: false, text_area: true, whitespace_under: under });
+        }
+        if self.leaf.vm.str_view(prefix).is_none() && let Some(replacement) = self.display_spec(prefix, false, false)? {
+            self.replacement(replacement, Origin { charpos: p, string: Value::NIL, strpos: None, from_display: true, text_area: true, whitespace_under: under })?;
+        }
         Ok(())
     }
 
@@ -990,6 +1024,7 @@ impl Look {
             raw_hex: var(leaf, "display-raw-bytes-as-hex")? != Value::NIL,
             glyphless: var(leaf, "glyphless-char-display")?,
             unibyte_via_language: var(leaf, "unibyte-display-via-language-environment")? != Value::NIL,
+            line_prefix: var(leaf, "line-prefix")?,
         })
     }
 }
@@ -999,7 +1034,7 @@ impl Syms {
         let mut i = |name: &str| leaf.intern(name);
         Syms {
             display: i("display"), invisible: i("invisible"), before: i("before-string"),
-            after: i("after-string"), priority: i("priority"),
+            after: i("after-string"), priority: i("priority"), line_prefix: i("line-prefix"),
             space: i("space"), when: i("when"), disable_eval: i("disable-eval"), margin: i("margin"), left_margin: i("left-margin"),
             right_margin: i("right-margin"), left_fringe: i("left-fringe"), right_fringe: i("right-fringe"), image: i("image"), surface: i("surface"), tree: i("tree"),
             slice: i("slice"), space_width: i("space-width"), height: i("height"), raise: i("raise"), min_width: i("min-width"),

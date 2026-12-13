@@ -325,7 +325,10 @@ impl Vm {
         use crate::known::Known;
         let display = [Known::Display, Known::Invisible].map(|k| self.known_symbol(k));
         let keys = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].map(|k| self.known_symbol(k));
-        let names = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
+        let prefixes = self.prefix_symbols();
+        if self.line_prefix_variable(buffer) { return Ok(true); }
+        let names: Vec<Value> = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k)).into_iter().chain(prefixes.clone()).collect();
+        let keys: Vec<Value> = keys.into_iter().chain(prefixes).collect();
         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
         let (at, end) = (ByteOffset(shown.start), ByteOffset(shown.end));
         // An overlay ending at the start shows its after-string there, one
@@ -353,7 +356,7 @@ impl Vm {
         self.visit_overlays_in(buffer, around, |overlay, _| overlays.push(overlay))?;
         for overlay in overlays {
             if !self.overlay_applies_to(overlay, window) { continue; }
-            for key in keys { found |= self.overlay_get(overlay, key)? != Value::NIL; }
+            for &key in &keys { found |= self.overlay_get(overlay, key)? != Value::NIL; }
         }
         // A character GNU shows as an escape, a control sequence, a box or a
         // display table's glyphs: the elements carry them, each glyph in

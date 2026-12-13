@@ -215,3 +215,343 @@ diff --color -ruN --exclude target a/lisp/calendar/calendar.el b/lisp/calendar/c
          self.update_status(proc);
          let status = self.process(proc)?.get(Slot::Status);
          let mut symbol = self.pair(status).map_or(status, |(head, _)| head);
+diff --git a/crates/romacs-vm/src/display/shown_text.rs b/crates/romacs-vm/src/display/shown_text.rs
+index 3f43a6a..f462112 100644
+--- a/crates/romacs-vm/src/display/shown_text.rs
++++ b/crates/romacs-vm/src/display/shown_text.rs
+@@ -325,7 +325,10 @@ impl Vm {
+         use crate::known::Known;
+         let display = [Known::Display, Known::Invisible].map(|k| self.known_symbol(k));
+         let keys = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].map(|k| self.known_symbol(k));
+-        let names = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
++        let prefixes = self.prefix_symbols();
++        if self.line_prefix_variable(buffer) { return Ok(true); }
++        let names: Vec<Value> = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k)).into_iter().chain(prefixes.clone()).collect();
++        let keys: Vec<Value> = keys.into_iter().chain(prefixes).collect();
+         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
+         let (at, end) = (ByteOffset(shown.start), ByteOffset(shown.end));
+         // An overlay ending at the start shows its after-string there, one
+@@ -353,7 +356,7 @@ impl Vm {
+         self.visit_overlays_in(buffer, around, |overlay, _| overlays.push(overlay))?;
+         for overlay in overlays {
+             if !self.overlay_applies_to(overlay, window) { continue; }
+-            for key in keys { found |= self.overlay_get(overlay, key)? != Value::NIL; }
++            for &key in &keys { found |= self.overlay_get(overlay, key)? != Value::NIL; }
+         }
+         // A character GNU shows as an escape, a control sequence, a box or a
+         // display table's glyphs: the elements carry them, each glyph in
+diff --git a/crates/romacs-vm/src/host.rs b/crates/romacs-vm/src/host.rs
+index 32df2db..c7a2b00 100644
+--- a/crates/romacs-vm/src/host.rs
++++ b/crates/romacs-vm/src/host.rs
+@@ -55,9 +55,9 @@ pub(crate) use env::RUNTIME_EPOCH;
+ pub use fs::{
+     DirEntry, FsUsage, Ids, Input, Probe, ReadDir, absolute, access, canonicalize, chmod, clone_file, close_file, create_dir, create_dir_all,
+     directory_flags, entry_type, fchown, file_metadata, filesystem_type, hard_link, inotify_add_watch, inotify_init, inotify_read,
+-    inotify_rm_watch, metadata, names_working_directory, open_child_input, open_input, open_output, posix_acl, probe, random_source, read_dir,
++    inotify_rm_watch, metadata, metadata_timed, names_working_directory, open_child_input, open_input, open_output, posix_acl, probe, random_source, read_dir,
+     read_file, read_link, read_to_string, remove_dir, remove_file, rename, rename_noreplace, set_posix_acl, set_times, statvfs, symlink,
+-    symlink_metadata, sync_all, sync_dir, temp_file, truncate, write,
++    symlink_metadata, symlink_metadata_timed, sync_all, sync_dir, temp_file, truncate, write,
+ };
+ 
+ pub use inspect::{
+diff --git a/crates/romacs-vm/src/host/fs.rs b/crates/romacs-vm/src/host/fs.rs
+index 3b176ec..b67fe1f 100644
+--- a/crates/romacs-vm/src/host/fs.rs
++++ b/crates/romacs-vm/src/host/fs.rs
+@@ -67,7 +67,18 @@ pub fn probe(kind: Probe, path: impl AsRef<Path>) -> bool {
+ pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
+     let result = crate::host_calls::counted("stat", || std::fs::metadata(&path));
+     if building() {
+-        probed("stat", path.as_ref(), stat_json(&result));
++        probed("stat", path.as_ref(), stat_json(&result, false));
++    }
++    result
++}
++
++/// [`metadata`] for a caller that shows Lisp a directory's size and
++/// modification time (`file-newer-than-file-p').
++// HOST(pure): a stat
++pub fn metadata_timed(path: impl AsRef<Path>) -> io::Result<Metadata> {
++    let result = crate::host_calls::counted("stat", || std::fs::metadata(&path));
++    if building() {
++        probed("stat-timed", path.as_ref(), stat_json(&result, true));
+     }
+     result
+ }
+@@ -91,7 +102,18 @@ pub fn names_working_directory(dir: &Path) -> bool {
+ pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
+     let result = crate::host_calls::counted("lstat", || std::fs::symlink_metadata(&path));
+     if building() {
+-        probed("lstat", path.as_ref(), stat_json(&result));
++        probed("lstat", path.as_ref(), stat_json(&result, false));
++    }
++    result
++}
++
++/// [`symlink_metadata`] for a caller that shows Lisp a directory's size
++/// and modification time (`file-attributes').
++// HOST(pure): a stat
++pub fn symlink_metadata_timed(path: impl AsRef<Path>) -> io::Result<Metadata> {
++    let result = crate::host_calls::counted("lstat", || std::fs::symlink_metadata(&path));
++    if building() {
++        probed("lstat-timed", path.as_ref(), stat_json(&result, true));
+     }
+     result
+ }
+@@ -202,7 +224,7 @@ impl Input {
+     pub fn stat(&self) -> io::Result<Metadata> {
+         let result = crate::host_calls::counted("fstat", || self.0.metadata());
+         if let Some(path) = &self.1 {
+-            probed("fstat", path, stat_json(&result));
++            probed("fstat", path, stat_json(&result, true));
+         }
+         result
+     }
+diff --git a/crates/romacs-vm/src/host/record.rs b/crates/romacs-vm/src/host/record.rs
+index 5ea1416..5d39c26 100644
+--- a/crates/romacs-vm/src/host/record.rs
++++ b/crates/romacs-vm/src/host/record.rs
+@@ -527,10 +527,15 @@ pub(super) fn probed(kind: &str, path: &Path, result: Json) {
+     }
+ }
+ 
+-/// The facts of a stat that Lisp can observe.
+-pub(super) fn stat_json(meta: &io::Result<Metadata>) -> Json {
++/// The facts of a stat that Lisp can observe. A directory's size and
++/// modification time change with every entry made or removed in it, and
++/// a caller that asks what a path is never shows them: they are kept
++/// only for a TIMED caller, which does. A world that recorded a stat of
++/// the home directory is otherwise stale at every launch.
++pub(super) fn stat_json(meta: &io::Result<Metadata>, timed: bool) -> Json {
+     use std::os::unix::fs::MetadataExt;
+     match meta {
++        Ok(m) if m.is_dir() && !timed => json!({"mode": m.mode(), "dev": m.dev(), "ino": m.ino(), "nlink": m.nlink(), "uid": m.uid(), "gid": m.gid()}),
+         Ok(m) => json!({"mode": m.mode(), "len": m.len(), "mtime": [m.mtime(), m.mtime_nsec()],
+                         "dev": m.dev(), "ino": m.ino(), "nlink": m.nlink(), "uid": m.uid(), "gid": m.gid()}),
+         Err(e) => errno(e),
+@@ -579,7 +584,7 @@ pub fn same_fact(recorded: &Json, now: &Json) -> bool {
+                 }
+             }
+         }
+-        if record["kind"] == "probe" && matches!(record["probe"].as_str(), Some("stat" | "lstat" | "fstat"))
++        if record["kind"] == "probe" && matches!(record["probe"].as_str(), Some("stat" | "lstat" | "fstat" | "stat-timed" | "lstat-timed"))
+             && let Some(result) = record["result"].as_object_mut() {
+             result.remove("dev");
+             result.remove("ino");
+@@ -661,6 +666,8 @@ fn replay_probe(kind: &str, path: PathBuf) -> Option<()> {
+         "IsDir" => { fs::probe(Probe::IsDir, path); }
+         "stat" => { let _ = fs::metadata(path); }
+         "lstat" => { let _ = fs::symlink_metadata(path); }
++        "stat-timed" => { let _ = fs::metadata_timed(path); }
++        "lstat-timed" => { let _ = fs::symlink_metadata_timed(path); }
+         "fstat" | "open" => { if let Ok(input) = fs::open_input(path, 0) { let _ = input.stat(); } }
+         "readlink" => { let _ = fs::read_link(path); }
+         "entry-type" => { let _ = fs::entry_type(&path); }
+diff --git a/crates/romacs-vm/src/layout_view.rs b/crates/romacs-vm/src/layout_view.rs
+index ee687e3..44dc0e8 100644
+--- a/crates/romacs-vm/src/layout_view.rs
++++ b/crates/romacs-vm/src/layout_view.rs
+@@ -249,9 +249,11 @@ impl Vm {
+             // A unibyte buffer's properties run in its own bytes.
+             if matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) { return Ok(false); }
+             let syms = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
++            let prefixes = self.prefix_symbols();
+             let b = self.shown_text(buffer)?;
+-            if syms.into_iter().filter_map(Key::of).any(|k| b.store().has_prop_key(crate::store_val::store_key(k))) { return Ok(false); }
++            if syms.into_iter().chain(prefixes).filter_map(Key::of).any(|k| b.store().has_prop_key(crate::store_val::store_key(k))) { return Ok(false); }
+         }
++        if self.line_prefix_variable(buffer) { return Ok(false); }
+         if !self.overlays_only_face(buffer) { return Ok(false); }
+         if let Some(tb) = self.terminal_binding_for_buffer(buffer) {
+             let has_overlays = self.overlay_store(buffer).is_some_and(|s| !s.overlay_values.is_empty());
+@@ -276,6 +278,18 @@ impl Vm {
+         Ok(true)
+     }
+ 
++    /// The symbols `line-prefix' and `wrap-prefix', where interned: the
++    /// properties that start a row with a string of their own.
++    pub(crate) fn prefix_symbols(&self) -> Vec<Value> {
++        ["line-prefix", "wrap-prefix"].into_iter().filter_map(|name| self.names.get(name))
++            .map(|&slot| Value::reference(slot + 1, 7)).collect()
++    }
++
++    /// Whether the variable `line-prefix' gives BUFFER's lines a prefix.
++    pub(crate) fn line_prefix_variable(&mut self, buffer: Value) -> bool {
++        self.buffer_variable(buffer, "line-prefix").is_ok_and(|v| !matches!(v, Value::NIL | Value::UNBOUND))
++    }
++
+     /// Whether BUFFER's overlays at most give its text faces: none has a
+     /// non-nil property that shows something else (`display', `invisible', a
+     /// string, a prefix, a line height) or a `category' that could. Read
+@@ -287,7 +301,8 @@ impl Vm {
+         if let Some((known, only)) = self.display_state.only_face && known == revision && revision != 0 { return only; }
+         let mut shows: Vec<Value> = [Known::Display, Known::Invisible, Known::Category, Known::BeforeString, Known::AfterString]
+             .map(|k| self.known_symbol(k)).into();
+-        shows.extend(["line-prefix", "wrap-prefix", "line-height", "line-spacing"].into_iter()
++        shows.extend(self.prefix_symbols());
++        shows.extend(["line-height", "line-spacing"].into_iter()
+             .filter_map(|name| self.names.get(name)).map(|&slot| Value::reference(slot + 1, 7)));
+         let only = self.overlay_store(buffer).is_none_or(|store| store.overlay_values.values()
+             .all(|&overlay| self.overlay(overlay).is_ok_and(|o| !o.properties.iter().any(|(key, value)| *value != Value::NIL && shows.contains(key)))));
+diff --git a/crates/romacs-vm/src/motion.rs b/crates/romacs-vm/src/motion.rs
+index 686ac4d..2d43c3d 100644
+--- a/crates/romacs-vm/src/motion.rs
++++ b/crates/romacs-vm/src/motion.rs
+@@ -464,7 +464,9 @@ impl Vm {
+             let high = b.char_end_at(at.end);
+             b.char_start_before(at.start).max(r.start.0)..high.min(r.end.0)
+         };
+-        let keys: Vec<Value> = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].into_iter().map(|k| self.known_symbol(k)).collect();
++        if self.line_prefix_variable(buffer) { return Ok(false); }
++        let mut keys: Vec<Value> = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].into_iter().map(|k| self.known_symbol(k)).collect();
++        keys.extend(self.prefix_symbols());
+         Ok(keys.into_iter().all(|key| self.char_property_absent(buffer, key, around.clone())))
+     }
+ 
+diff --git a/crates/romacs-vm/src/prim/leaf/display_elements.rs b/crates/romacs-vm/src/prim/leaf/display_elements.rs
+index 48cabb1..c876c11 100644
+--- a/crates/romacs-vm/src/prim/leaf/display_elements.rs
++++ b/crates/romacs-vm/src/prim/leaf/display_elements.rs
+@@ -101,6 +101,7 @@ struct Look {
+     raw_hex: bool,
+     glyphless: Value,
+     unibyte_via_language: bool,
++    line_prefix: Value,
+ }
+ 
+ /// Steps of generating elements between the iterator's polls.
+@@ -134,11 +135,17 @@ pub(super) struct Source<'l, 'a> {
+     polls: u32,
+     /// Which ASCII characters show as themselves (`plain_run'), once asked.
+     plain: Option<[bool; 128]>,
++    /// The buffer may give its lines a prefix (`line-prefix'): each
++    /// newline is then a stop, and the next position starts a line.
++    prefixes: bool,
++    /// The next position starts a line: its prefix is due before anything
++    /// else there (xdisp.c handle_line_prefix).
++    line_start: bool,
+ }
+ 
+ #[derive(Clone, Copy)]
+ struct Syms {
+-    display: Value, invisible: Value, before: Value, after: Value, priority: Value,
++    display: Value, invisible: Value, before: Value, after: Value, priority: Value, line_prefix: Value,
+     space: Value, when: Value, disable_eval: Value, margin: Value,
+     left_margin: Value, right_margin: Value, left_fringe: Value, right_fringe: Value, image: Value, surface: Value, tree: Value,
+     slice: Value, space_width: Value, height: Value, raise: Value, min_width: Value, width: Value,
+@@ -168,8 +175,14 @@ impl<'l, 'a> Source<'l, 'a> {
+         let look = Look::new(leaf)?;
+         let byte = leaf.buffer_byte(view.buffer, start)?;
+         let rule = leaf.vm.width_rule().map_err(Fault::Error)?;
++        let key = crate::properties::Key::of(syms.line_prefix).map(crate::store_val::store_key);
++        let text = leaf.vm.shown_text(view.buffer).map_err(Fault::Error)?;
++        let prefixes = look.line_prefix != Value::NIL || key.is_some_and(|k| text.store().has_prop_key(k))
++            || leaf.vm.overlay_store(view.buffer).is_some_and(|s| !s.overlay_values.is_empty());
++        let line_start = prefixes && (start <= view.begv || byte > 0 && text.chunk_from(byte - 1).first() == Some(&b'\n'));
+         Ok(Source { leaf, view, look, syms, slots: vec![], next: start, byte, run_end: start, stop_due: true,
+-            pre: None, ended: false, lnum_added: false, rule, images: vec![], trees: vec![], polls: 0, plain: None })
++            pre: None, ended: false, lnum_added: false, rule, images: vec![], trees: vec![], polls: 0, plain: None,
++            prefixes, line_start })
+     }
+ 
+     /// Between steps of generating elements, which can walk far inside one
+@@ -216,6 +229,8 @@ impl<'l, 'a> Source<'l, 'a> {
+         if let Some(plain) = self.plain { return Ok(plain); }
+         let mut plain = [false; 128];
+         for c in (0x20..0x7f).chain([0x09, 0x0a]) { plain[c as usize] = self.glyphless(c)?.is_none(); }
++        // A newline is a stop where the next line may have a prefix.
++        if self.prefixes { plain[0x0a] = false; }
+         self.plain = Some(plain);
+         Ok(plain)
+     }
+@@ -275,6 +290,7 @@ impl<'l, 'a> Source<'l, 'a> {
+         self.next += 1;
+         self.byte += crate::lstring::char_string(c, &mut [0; 5]);
+         if self.pre.is_none() { self.pre = Some(pos); }
++        if c == 0x0a && self.prefixes { (self.line_start, self.stop_due) = (true, true); }
+         let origin = Origin { charpos: pos, string: Value::NIL, strpos: None, from_display: false, text_area: true,
+             whitespace_under: matches!(c, 0x20 | 0x09) };
+         self.character(c, origin)
+@@ -291,6 +307,7 @@ impl<'l, 'a> Source<'l, 'a> {
+         let p = self.next;
+         self.stop_due = false;
+         if self.pre.is_none() { self.pre = Some(p); }
++        if std::mem::take(&mut self.line_start) { self.line_prefix(p)?; }
+         if p < self.view.zv {
+             let (spec, overlay) = self.property(p, self.syms.display)?;
+             if spec != Value::NIL && let Some(replacement) = self.display_spec(spec, false, false)? {
+@@ -332,6 +349,23 @@ impl<'l, 'a> Source<'l, 'a> {
+         Ok(())
+     }
+ 
++    /// xdisp.c handle_line_prefix for the line starting at P: the
++    /// `line-prefix' property there, else the variable, a string or a
++    /// display spec shown before anything else of the line.
++    fn line_prefix(&mut self, p: i64) -> R<()> {
++        let mut prefix = if p < self.view.zv { self.property(p, self.syms.line_prefix)?.0 } else { Value::NIL };
++        if prefix == Value::NIL { prefix = self.look.line_prefix; }
++        if prefix == Value::NIL { return Ok(()); }
++        let under = self.buffer_whitespace(p)?;
++        if self.nonempty_string(prefix) {
++            return self.string(prefix, Origin { charpos: p, string: prefix, strpos: None, from_display: false, text_area: true, whitespace_under: under });
++        }
++        if self.leaf.vm.str_view(prefix).is_none() && let Some(replacement) = self.display_spec(prefix, false, false)? {
++            self.replacement(replacement, Origin { charpos: p, string: Value::NIL, strpos: None, from_display: true, text_area: true, whitespace_under: under })?;
++        }
++        Ok(())
++    }
++
+     /// The span of OVERLAY, nil when a text property gave the value.
+     fn overlay_span(&self, overlay: Value) -> R<Option<(i64, i64)>> {
+         if overlay == Value::NIL { return Ok(None); }
+@@ -990,6 +1024,7 @@ impl Look {
+             raw_hex: var(leaf, "display-raw-bytes-as-hex")? != Value::NIL,
+             glyphless: var(leaf, "glyphless-char-display")?,
+             unibyte_via_language: var(leaf, "unibyte-display-via-language-environment")? != Value::NIL,
++            line_prefix: var(leaf, "line-prefix")?,
+         })
+     }
+ }
+@@ -999,7 +1034,7 @@ impl Syms {
+         let mut i = |name: &str| leaf.intern(name);
+         Syms {
+             display: i("display"), invisible: i("invisible"), before: i("before-string"),
+-            after: i("after-string"), priority: i("priority"),
++            after: i("after-string"), priority: i("priority"), line_prefix: i("line-prefix"),
+             space: i("space"), when: i("when"), disable_eval: i("disable-eval"), margin: i("margin"), left_margin: i("left-margin"),
+             right_margin: i("right-margin"), left_fringe: i("left-fringe"), right_fringe: i("right-fringe"), image: i("image"), surface: i("surface"), tree: i("tree"),
+             slice: i("slice"), space_width: i("space-width"), height: i("height"), raise: i("raise"), min_width: i("min-width"),
+diff --git a/crates/romacs-vm/src/prims/filesave.rs b/crates/romacs-vm/src/prims/filesave.rs
+index 9396c0f..0c4684c 100644
+--- a/crates/romacs-vm/src/prims/filesave.rs
++++ b/crates/romacs-vm/src/prims/filesave.rs
+@@ -814,12 +814,12 @@ fn newer_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
+     // file_attribute_errno: a missing file is no error.
+     let missing = |e: &std::io::Error| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR));
+     let modified = |m: &std::fs::Metadata| { use std::os::unix::fs::MetadataExt; (m.mtime(), m.mtime_nsec()) };
+-    let first = match host::metadata(super::fileio::file_name_path(cx, absname1)?) {
++    let first = match host::metadata_timed(super::fileio::file_name_path(cx, absname1)?) {
+         Ok(m) => modified(&m),
+         Err(e) if missing(&e) => return Ok(Step::Done(Value::NIL)),
+         Err(e) => return Err(errno(cx, "Getting attributes", &[absname1], e)),
+     };
+-    let second = match host::metadata(super::fileio::file_name_path(cx, absname2)?) {
++    let second = match host::metadata_timed(super::fileio::file_name_path(cx, absname2)?) {
+         Ok(m) => modified(&m),
+         Err(e) if missing(&e) => return Ok(Step::Done(Value::TRUE)),
+         Err(e) => return Err(errno(cx, "Getting attributes", &[absname2], e)),
+diff --git a/crates/romacs-vm/src/prims/savejourney.rs b/crates/romacs-vm/src/prims/savejourney.rs
+index 74c1f2f..156515d 100644
+--- a/crates/romacs-vm/src/prims/savejourney.rs
++++ b/crates/romacs-vm/src/prims/savejourney.rs
+@@ -102,7 +102,7 @@ pub(super) fn native_attributes(cx: &mut Leaf<'_>, path: &std::path::Path, id_fo
+     use std::os::unix::fs::MetadataExt;
+     let integer = cx.intern("integer");
+     let named = id_format != Value::NIL && id_format != integer;
+-    let metadata = match crate::host::symlink_metadata(path) {
++    let metadata = match crate::host::symlink_metadata_timed(path) {
+         Ok(metadata) => metadata,
+         Err(_) => return Ok(Value::NIL),
+     };

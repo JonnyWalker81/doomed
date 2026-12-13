@@ -288,8 +288,17 @@ fn kitty(code: u32, mods: Mods) -> Option<Input> {
         // which Lisp takes for a Meta prefix when a key already follows.
         27 if mods == Mods::default() => "escape",
         27 => return modified(27, Mods { ctrl: false, ..mods }, mods.ctrl),
+        // Return, Tab and Backspace with Control, Shift or Super are the
+        // function keys a window system sends (`C-return', `C-tab',
+        // `C-backspace'), which is what configurations bind.  With Meta
+        // alone they stay the characters M-RET, M-TAB and M-DEL: a
+        // terminal has no `function-key-map' entry to fall back through.
+        13 if beyond_meta(mods) => "return",
         13 => return modified(13, mods, false),
-        9 => return if mods.shift { named(Mods { shift: false, ..mods }, "backtab") } else { modified(9, mods, false) },
+        9 if mods == (Mods { shift: true, ..Mods::default() }) => return named(Mods::default(), "backtab"),
+        9 if beyond_meta(mods) => "tab",
+        9 => return modified(9, mods, false),
+        127 if beyond_meta(mods) => "backspace",
         127 => return modified(127, mods, false),
         57399..=57408 => return modified(i64::from(b'0') + i64::from(code - 57399), mods, false),
         57414 => return modified(13, mods, false),
@@ -302,6 +311,11 @@ fn kitty(code: u32, mods: Mods) -> Option<Input> {
         }
     };
     named(mods, name)
+}
+
+/// Whether MODS holds a modifier other than Meta.
+fn beyond_meta(mods: Mods) -> bool {
+    mods.ctrl || mods.shift || mods.sup
 }
 
 /// The character CODE with MODS as GNU folds them: Control of a letter or
@@ -390,6 +404,12 @@ mod tests {
         assert_eq!(parse_all(b"\x1b[1;5A\x1b[3~\x1b[15;2~\x1bOP\x1b[Z\x1b[1;3D"),
                    vec![sym("C-up"), sym("delete"), sym("S-f5"), sym("f1"), sym("backtab"), sym("M-left")]);
         assert_eq!(parse_all(b"\x1b\x1b[A"), vec![sym("M-up")]);
+    }
+
+    #[test]
+    fn kitty_modified_editing_keys_are_function_keys() {
+        assert_eq!(parse_all(b"\x1b[13;5u\x1b[13;2u\x1b[13;3u\x1b[9;5u\x1b[9;2u\x1b[127;5u\x1b[127;3u\x1b[13u"),
+                   vec![sym("C-return"), sym("S-return"), ch(META | 13), sym("C-tab"), sym("backtab"), sym("C-backspace"), ch(META | 127), ch(13)]);
     }
 
     #[test]

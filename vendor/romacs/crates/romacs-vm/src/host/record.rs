@@ -527,10 +527,15 @@ pub(super) fn probed(kind: &str, path: &Path, result: Json) {
     }
 }
 
-/// The facts of a stat that Lisp can observe.
-pub(super) fn stat_json(meta: &io::Result<Metadata>) -> Json {
+/// The facts of a stat that Lisp can observe. A directory's size and
+/// modification time change with every entry made or removed in it, and
+/// a caller that asks what a path is never shows them: they are kept
+/// only for a TIMED caller, which does. A world that recorded a stat of
+/// the home directory is otherwise stale at every launch.
+pub(super) fn stat_json(meta: &io::Result<Metadata>, timed: bool) -> Json {
     use std::os::unix::fs::MetadataExt;
     match meta {
+        Ok(m) if m.is_dir() && !timed => json!({"mode": m.mode(), "dev": m.dev(), "ino": m.ino(), "nlink": m.nlink(), "uid": m.uid(), "gid": m.gid()}),
         Ok(m) => json!({"mode": m.mode(), "len": m.len(), "mtime": [m.mtime(), m.mtime_nsec()],
                         "dev": m.dev(), "ino": m.ino(), "nlink": m.nlink(), "uid": m.uid(), "gid": m.gid()}),
         Err(e) => errno(e),
@@ -579,7 +584,7 @@ pub fn same_fact(recorded: &Json, now: &Json) -> bool {
                 }
             }
         }
-        if record["kind"] == "probe" && matches!(record["probe"].as_str(), Some("stat" | "lstat" | "fstat"))
+        if record["kind"] == "probe" && matches!(record["probe"].as_str(), Some("stat" | "lstat" | "fstat" | "stat-timed" | "lstat-timed"))
             && let Some(result) = record["result"].as_object_mut() {
             result.remove("dev");
             result.remove("ino");
@@ -661,6 +666,8 @@ fn replay_probe(kind: &str, path: PathBuf) -> Option<()> {
         "IsDir" => { fs::probe(Probe::IsDir, path); }
         "stat" => { let _ = fs::metadata(path); }
         "lstat" => { let _ = fs::symlink_metadata(path); }
+        "stat-timed" => { let _ = fs::metadata_timed(path); }
+        "lstat-timed" => { let _ = fs::symlink_metadata_timed(path); }
         "fstat" | "open" => { if let Ok(input) = fs::open_input(path, 0) { let _ = input.stat(); } }
         "readlink" => { let _ = fs::read_link(path); }
         "entry-type" => { let _ = fs::entry_type(&path); }

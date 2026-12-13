@@ -46,6 +46,13 @@ fn main() -> ExitCode {
                 let (cols, rows) = (size.first().copied().unwrap_or(80), size.get(1).copied().unwrap_or(24));
                 return tty::build_init_world(store, cols, rows);
             }
+            // tty/init_world.rs: a session asks for its init world's rebuild.
+            "--init-world-refresh" => {
+                args.next();
+                let size: Vec<u16> = args.by_ref().take(2).filter_map(|n| n.parse().ok()).collect();
+                tty::refresh_init_world(store, size.first().copied().unwrap_or(80), size.get(1).copied().unwrap_or(24));
+                return ExitCode::SUCCESS;
+            }
             "--batch" | "-batch" => {
                 args.next();
                 return finish(batch(args.collect(), quick, store));

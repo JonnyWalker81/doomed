@@ -34,9 +34,14 @@ use std::path::{Path, PathBuf};
 
 const LISP: &str = include_str!("init-world.el");
 
-/// Environment names a process sets for itself or a terminal sets per
-/// window: no part of the key, and not what init should depend on.
+/// Environment names a process sets for itself, or a terminal, a
+/// multiplexer, a prompt or an agent sets per window or per login: no
+/// part of the key, and not what init should depend on. A restored
+/// session takes each from its own environment (`resume_form`).
 const VOLATILE: &[&str] = &[
+    "REX_BLOCK", "OSC7577_TOKEN", "STARSHIP_SESSION_KEY", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_CONNECTION", "SSH_CLIENT",
+    "SSH_TTY", "GPG_TTY", "TMUX", "ZELLIJ_SESSION_NAME", "ZELLIJ_PANE_ID", "WEZTERM_UNIX_SOCKET", "KITTY_LISTEN_ON",
+    "ATUIN_SESSION", "ATUIN_HISTORY_ID",
     "PWD", "OLDPWD", "SHLVL", "_", "COLUMNS", "LINES", "TERM_SESSION_ID", "ITERM_SESSION_ID", "WINDOWID",
     "SECURITYSESSIONID", "TMUX_PANE", "KITTY_WINDOW_ID", "KITTY_PID", "WEZTERM_PANE", "ALACRITTY_WINDOW_ID",
     "GHOSTTY_RESOURCES_DIR", "Apple_PubSub_Socket_Render", "__CF_USER_TEXT_ENCODING", "XPC_SERVICE_NAME",
@@ -143,12 +148,21 @@ fn tracing() -> bool {
     std::env::var_os("NEOMACS_WORLD_TRACE").is_some()
 }
 
+/// `--init-world-refresh COLS ROWS`: start the init world's builder if
+/// the image is missing or stale, as a launch on such a terminal would,
+/// and exit. A session runs it when it changed what the builder reads.
+pub fn refresh(store: Option<PathBuf>, cols: u16, rows: u16) {
+    let screen = Screen { cols, rows, tty_type: std::env::var("TERM").unwrap_or_default(), cells: super::capabilities().depth.cells() };
+    drop(restore(store, &screen));
+}
+
 /// The rest of startup in a restored session whose hosts are attached:
 /// GNU's `command-line` from `after-init-hook` on, for ARGS.
 pub fn resume_form(args: &[String], screen: &Screen) -> String {
     let args: Vec<String> = args.iter().map(|arg| super::super::lisp_string(arg)).collect();
-    format!("(condition-case err (neomacs--init-world-resume '({}) {} {})
-               (error (funcall command-error-function err \"\" nil)))", args.join(" "), screen.cols, screen.rows)
+    let session: Vec<String> = VOLATILE.iter().map(|name| super::super::lisp_string(name)).collect();
+    format!("(condition-case err (neomacs--init-world-resume '({}) {} {} '({}))
+               (error (funcall command-error-function err \"\" nil)))", args.join(" "), screen.cols, screen.rows, session.join(" "))
 }
 
 /// The builder (`--init-world-build COLS ROWS`): the batch chain from

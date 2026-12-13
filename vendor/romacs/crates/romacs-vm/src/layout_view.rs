@@ -249,9 +249,11 @@ impl Vm {
             // A unibyte buffer's properties run in its own bytes.
             if matches!(self.object_if(buffer), Some(Object::ByteBuffer(_))) { return Ok(false); }
             let syms = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
+            let prefixes = self.prefix_symbols();
             let b = self.shown_text(buffer)?;
-            if syms.into_iter().filter_map(Key::of).any(|k| b.store().has_prop_key(crate::store_val::store_key(k))) { return Ok(false); }
+            if syms.into_iter().chain(prefixes).filter_map(Key::of).any(|k| b.store().has_prop_key(crate::store_val::store_key(k))) { return Ok(false); }
         }
+        if self.line_prefix_variable(buffer) { return Ok(false); }
         if !self.overlays_only_face(buffer) { return Ok(false); }
         if let Some(tb) = self.terminal_binding_for_buffer(buffer) {
             let has_overlays = self.overlay_store(buffer).is_some_and(|s| !s.overlay_values.is_empty());
@@ -276,6 +278,18 @@ impl Vm {
         Ok(true)
     }
 
+    /// The symbols `line-prefix' and `wrap-prefix', where interned: the
+    /// properties that start a row with a string of their own.
+    pub(crate) fn prefix_symbols(&self) -> Vec<Value> {
+        ["line-prefix", "wrap-prefix"].into_iter().filter_map(|name| self.names.get(name))
+            .map(|&slot| Value::reference(slot + 1, 7)).collect()
+    }
+
+    /// Whether the variable `line-prefix' gives BUFFER's lines a prefix.
+    pub(crate) fn line_prefix_variable(&mut self, buffer: Value) -> bool {
+        self.buffer_variable(buffer, "line-prefix").is_ok_and(|v| !matches!(v, Value::NIL | Value::UNBOUND))
+    }
+
     /// Whether BUFFER's overlays at most give its text faces: none has a
     /// non-nil property that shows something else (`display', `invisible', a
     /// string, a prefix, a line height) or a `category' that could. Read
@@ -287,7 +301,8 @@ impl Vm {
         if let Some((known, only)) = self.display_state.only_face && known == revision && revision != 0 { return only; }
         let mut shows: Vec<Value> = [Known::Display, Known::Invisible, Known::Category, Known::BeforeString, Known::AfterString]
             .map(|k| self.known_symbol(k)).into();
-        shows.extend(["line-prefix", "wrap-prefix", "line-height", "line-spacing"].into_iter()
+        shows.extend(self.prefix_symbols());
+        shows.extend(["line-height", "line-spacing"].into_iter()
             .filter_map(|name| self.names.get(name)).map(|&slot| Value::reference(slot + 1, 7)));
         let only = self.overlay_store(buffer).is_none_or(|store| store.overlay_values.values()
             .all(|&overlay| self.overlay(overlay).is_ok_and(|o| !o.properties.iter().any(|(key, value)| *value != Value::NIL && shows.contains(key)))));

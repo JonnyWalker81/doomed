@@ -102,7 +102,7 @@ pub(super) fn native_attributes(cx: &mut Leaf<'_>, path: &std::path::Path, id_fo
     use std::os::unix::fs::MetadataExt;
     let integer = cx.intern("integer");
     let named = id_format != Value::NIL && id_format != integer;
-    let metadata = match crate::host::symlink_metadata(path) {
+    let metadata = match crate::host::symlink_metadata_timed(path) {
         Ok(metadata) => metadata,
         Err(_) => return Ok(Value::NIL),
     };

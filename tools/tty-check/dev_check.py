@@ -1147,6 +1147,42 @@ def org_table(d, root):
         raise Failed(f"TAB did not align the table: {text[-80:]!r}")
 
 
+def org_indent(d, root):
+    """Text under a heading is shown indented (org-indent-mode's `line-prefix'), the file's own text is not."""
+    path = os.path.join(root, "indent.org")
+    write(path, "* Top\n** Second\n*** Third\n- deep item\nbody under third\n")
+    d.visit(path)
+    def columns(sc):
+        found = {}
+        for line in sc.lines():
+            for word in ("Top", "deep item", "body under third"):
+                if word in line and word not in found:
+                    found[word] = line.index(word)
+        return found
+    d.expect(lambda sc: len(columns(sc)) == 3, "the org file is not shown")
+    at = columns(d.s.screen)
+    if not (at["deep item"] >= at["Top"] + 4 and at["body under third"] >= at["Top"] + 4):
+        raise Failed(f"text under a third-level heading is not indented: columns {at}\n{d.s.screen.dump()}")
+    if "\n- deep item\nbody under third" not in buffer_text(d):
+        raise Failed("the indentation is in the buffer's text")
+
+
+def org_ctrl_return(d, root):
+    """C-RET adds an item of the same kind below, from normal and insert state.
+    The key is sent as a terminal with the kitty keyboard protocol reports
+    it (`CSI 13 ; 5 u'), which GNU's terminal does not read."""
+    if d.emacs != "neomacs":
+        return
+    path = os.path.join(root, "items.org")
+    write(path, "* List\n- first\n- [ ] box\n")
+    d.visit(path)
+    d.keys("\x1b", "gg", "/first\r", "\x1b[13;5u", "second", "\x1b")
+    d.keys("gg", "/box\r", "A", "\x1b[13;5u", "below", "\x1b")
+    text = buffer_text(d)
+    if "- first\n- second\n- [ ] box\n- [ ] below" not in text:
+        raise Failed(f"C-RET did not add items of the same kind: {text!r}")
+
+
 def org_export(d, root):
     d.visit(org_file())
     html = org_file("devcheck.html")
@@ -1615,7 +1651,7 @@ SESSIONS = {
     "org": (org_home, "README.txt", [
         ("capture", org_capture), ("agenda", org_agenda), ("todo", org_todo), ("schedule", org_schedule),
         ("refile", org_refile), ("links", org_links), ("src", org_src), ("table", org_table),
-        ("export", org_export), ("roam", org_roam)]),
+        ("indent", org_indent), ("ctrl-return", org_ctrl_return), ("export", org_export), ("roam", org_roam)]),
     "keys": (keys_project, "README.txt", [
         ("dashboard", keys_dashboard), ("dashboard-leader", keys_dashboard_leader), ("dashboard-motion", keys_dashboard_motion),
         ("states", keys_states), ("user-bindings", keys_user_bindings), ("esc-then-ex", keys_esc_then_ex), ("parity", keys_parity)]),

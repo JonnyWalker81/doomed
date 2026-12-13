@@ -120,10 +120,125 @@ now.")
     (setq inhibit-startup-hooks t)
     (throw 'neomacs--init-world t))
 
+  (defvar neomacs-init-world-preload nil
+    "Features to load into the init world besides those the init file loads.
+A restored session has them at once, where it would otherwise load each
+at its first use or in its first idle seconds.")
+
+  (defvar neomacs--init-world-features nil
+    "The features the init world holds.")
+
+  (defun neomacs--init-world-preload-file ()
+    "The file a session lists in what startup loaded that its image lacked."
+    (expand-file-name "neomacs/preload-features.el" (or (getenv "XDG_CACHE_HOME") "~/.cache")))
+
+  (defun neomacs--init-world-listed (key)
+    "KEY's list in `neomacs--init-world-preload-file': `:features' startup
+loaded that an image lacked, or `:avoid', those whose loading visits a file."
+    (let ((file (neomacs--init-world-preload-file)))
+      (and (file-readable-p file)
+           (ignore-errors
+             (with-temp-buffer
+               (insert-file-contents file)
+               (seq-filter #'symbolp (plist-get (read (current-buffer)) key)))))))
+
+  (defun neomacs--init-world-list (features avoid)
+    "Write FEATURES and AVOID to `neomacs--init-world-preload-file'."
+    (ignore-errors
+      (let ((file (neomacs--init-world-preload-file)))
+        (make-directory (file-name-directory file) t)
+        (with-temp-file file
+          (let ((print-length nil) (print-level nil))
+            (prin1 (list :features features :avoid avoid) (current-buffer)))))))
+
+  (defun neomacs--init-world-refresh (&optional later)
+    "Start the image's builder if the image is stale, in the launch's environment.
+With LATER, a builder, ask again every 20 s for two minutes: its own
+build has to end first."
+    (let ((process-environment (seq-remove (lambda (e) (string-match-p "\\`ROMACS_WORLD_\\(BUILD\\|LOCK_FD\\)=" e))
+                                           initial-environment))
+          (exe (expand-file-name invocation-name invocation-directory))
+          (cols (number-to-string (frame-width)))
+          (rows (number-to-string (frame-height))))
+      (if later
+          (call-process "/bin/sh" nil 0 nil "-c"
+                        "for i in 1 2 3 4 5 6; do sleep 20; \"$0\" --init-world-refresh \"$1\" \"$2\"; done" exe cols rows)
+        (call-process exe nil 0 nil "--init-world-refresh" cols rows))))
+
+  (defun neomacs--init-world-preload ()
+    "Load what a session loads at startup or in its first idle seconds anyway.
+Doom's `doom-incremental-packages' (magit, org and their dependencies,
+which it otherwise loads one by one whenever the session is idle, and
+drops when a key arrives meanwhile), `neomacs-init-world-preload', and
+what earlier sessions found startup loading (`neomacs--init-world-note-loads').
+As after startup: a library that asks whether init is over is told it is.
+
+A feature whose loading visits a file (configuration that opens an Org
+file once `org-agenda' is loaded) would make the image hold that file's
+text and go stale with every change to it: such a feature is listed to
+avoid, and the image built again without it."
+    (let* ((avoid (neomacs--init-world-listed :avoid))
+           (visited nil)
+           (current nil)
+           (watch (lambda (&rest _) (when current (add-to-list 'visited current))))
+           (after-init-time (or after-init-time (current-time))))
+      (advice-add 'find-file-noselect :before watch '((name . neomacs--init-world-preload)))
+      (unwind-protect
+          (dolist (feature (append (and (boundp 'doom-incremental-packages) (cdr doom-incremental-packages))
+                                   neomacs-init-world-preload
+                                   (neomacs--init-world-listed :features)))
+            (unless (or (memq feature avoid) (featurep feature))
+              (setq current feature)
+              (condition-case err (require feature nil t)
+                (error (message "neomacs init world: preloading %s: %S" feature err)))))
+        (advice-remove 'find-file-noselect 'neomacs--init-world-preload))
+      (when visited
+        (neomacs--init-world-list (neomacs--init-world-listed :features) (append avoid visited))
+        (neomacs--init-world-refresh t)))
+    (setq neomacs--init-world-features (copy-sequence features)))
+
+  (defun neomacs--init-world-loads-module-p (feature seen)
+    "Whether loading FEATURE loads a dynamic module, itself or through a `require'.
+A module's objects are its process's: an image cannot hold them."
+    (let ((file (and (not (memq feature seen))
+                     ;; What the image holds loaded without one.
+                     (not (memq feature neomacs--init-world-features))
+                     (ignore-errors (symbol-file feature 'provide)))))
+      (and file
+           (or (and module-file-suffix (string-suffix-p module-file-suffix file))
+               (seq-some (lambda (entry)
+                           (and (eq (car-safe entry) 'require)
+                                (neomacs--init-world-loads-module-p (cdr entry) (cons feature seen))))
+                         (cdr (assoc file load-history)))))))
+
+  (defun neomacs--init-world-note-loads ()
+    "List the features startup loaded that the image lacked, and rebuild it with them.
+The list is a file the builder reads: an image built before it grew is stale."
+    (let* ((listed (neomacs--init-world-listed :features))
+           (avoid (neomacs--init-world-listed :avoid))
+           (new (seq-filter (lambda (feature)
+                              (and (not (memq feature neomacs--init-world-features))
+                                   (not (memq feature listed))
+                                   (not (memq feature avoid))
+                                   ;; A theme is enabled, not required.
+                                   (not (string-suffix-p "-theme" (symbol-name feature)))
+                                   (locate-library (symbol-name feature))
+                                   (not (neomacs--init-world-loads-module-p feature nil))))
+                            features)))
+      (when new
+        (neomacs--init-world-list (append listed (reverse new)) avoid)
+        (neomacs--init-world-refresh))))
+
   (defun neomacs--init-world-capture ()
     "Run startup up to the end of the init file, then keep what a resume needs.
 Non-nil when startup reached the end of the init file."
     (setq command-line-args (list (expand-file-name invocation-name invocation-directory)))
+    ;; `normal-top-level' compares every attribute of $PWD's directory with
+    ;; the startup directory's, the home directory's size and modification
+    ;; time among them, which any file made there changes: the image
+    ;; would be stale at each launch.  $PWD is the launch's own, and the
+    ;; resume asks the same question of it.
+    (setq process-environment (seq-remove (lambda (e) (string-prefix-p "PWD=" e)) process-environment))
     (advice-add 'startup--command-line-after-init :override #'neomacs--init-world-stop
                 '((name . neomacs--init-world)))
     (let ((reached (catch 'neomacs--init-world
@@ -147,14 +262,53 @@ Non-nil when startup reached the end of the init file."
                                                      (let ((d (buffer-local-value 'default-directory b)))
                                                        (and d (not (equal d builder)) (cons b d))))
                                                    (buffer-list))))))
+      (when reached (neomacs--init-world-preload))
       ;; A database init opened is this process's: closed, as Emacs's exit
       ;; closes it; the package opens it again at its next use.
       (run-hooks 'neomacs-init-world-capture-hook)
       reached))
 
-  (defun neomacs--init-world-resume (args cols rows)
+  (defun neomacs--init-world-stage-trace ()
+    "With NEOMACS_STAGE_TRACE set, say on stderr what each startup hook function costs.
+Each function of the hooks startup runs from here on that takes a
+millisecond or more: its hook, itself, when it started and how long it ran."
+    (let ((start (float-time)))
+      (dolist (hook '(after-init-hook tty-setup-hook emacs-startup-hook window-setup-hook doom-after-init-hook
+                      doom-init-ui-hook doom-load-theme-hook doom-first-buffer-hook doom-first-file-hook
+                      doom-first-input-hook doom-switch-buffer-hook doom-switch-window-hook find-file-hook
+                      org-mode-hook text-mode-hook prog-mode-hook after-change-major-mode-hook
+                      change-major-mode-after-body-hook window-configuration-change-hook
+                      window-buffer-change-functions window-selection-change-functions post-command-hook))
+        (when (and (boundp hook) (listp (default-value hook)))
+          (set-default hook
+                       (mapcar (lambda (f)
+                                 (if (eq f t) f
+                                   (lambda (&rest args)
+                                     (let ((at (float-time)))
+                                       (prog1 (apply f args)
+                                         (let ((ms (* 1000 (- (float-time) at))))
+                                           (when (>= ms 1)
+                                             (princ (format "neomacs-stage: +%.0f ms %s %S %.1f ms\n" (* 1000 (- at start)) hook
+                                                            (if (symbolp f) f 'lambda) ms)
+                                                    #'external-debugging-output))))))))
+                               (default-value hook)))))
+      (when (functionp initial-buffer-choice)
+        (let ((choice initial-buffer-choice))
+          (setq initial-buffer-choice
+                (lambda ()
+                  (let ((at (float-time)))
+                    (prog1 (funcall choice)
+                      (princ (format "neomacs-stage: +%.0f ms initial-buffer-choice %.1f ms\n" (* 1000 (- at start))
+                                     (* 1000 (- (float-time) at)))
+                             #'external-debugging-output)))))))
+      (add-hook 'window-setup-hook
+                (lambda () (princ (format "neomacs-stage: +%.0f ms window-setup-hook starts\n" (* 1000 (- (float-time) start)))
+                                  #'external-debugging-output)))))
+
+  (defun neomacs--init-world-resume (args cols rows &optional session)
     "The rest of startup in a session restored from the init world.
-ARGS are the command line's arguments; COLS and ROWS the terminal's size."
+ARGS are the command line's arguments; COLS and ROWS the terminal's size;
+SESSION the environment variables that are this process's own."
     (let ((kept neomacs--init-world)
           (now (current-time)))
       ;; The environment lists as init left them; the launch's own
@@ -162,6 +316,14 @@ ARGS are the command line's arguments; COLS and ROWS the terminal's size."
       (setq process-environment (copy-sequence (plist-get kept :environment))
             exec-path (copy-sequence (plist-get kept :exec-path))
             shell-file-name (plist-get kept :shell-file-name))
+      ;; What the terminal or the login gave this process (its window, its
+      ;; agent socket), not the builder's.
+      (dolist (name session)
+        (unless (equal name "PWD")
+          (let ((value (getenv-internal name initial-environment))
+                (prefix (concat name "=")))
+            (setq process-environment (seq-remove (lambda (e) (or (equal e name) (string-prefix-p prefix e))) process-environment))
+            (when value (push (concat prefix value) process-environment)))))
       ;; normal-top-level: $PWD stays when it names the startup directory.
       (let ((pwd (getenv-internal "PWD" initial-environment)))
         (setq process-environment (seq-remove (lambda (e) (string-prefix-p "PWD=" e)) process-environment))
@@ -187,6 +349,17 @@ ARGS are the command line's arguments; COLS and ROWS the terminal's size."
       (neomacs--init-world-reload-state)
       (setq neomacs--init-world nil
             neomacs-init-world-restored t)
+      (when (getenv-internal "NEOMACS_STAGE_TRACE" initial-environment) (neomacs--init-world-stage-trace))
+      ;; What startup and the first display loaded, not what the first
+      ;; command goes on to load: once, before that command or after a moment.
+      (let (noted)
+        (letrec ((note (lambda ()
+                         (remove-hook 'pre-command-hook note)
+                         (unless noted
+                           (setq noted t)
+                           (neomacs--init-world-note-loads)))))
+          (add-hook 'pre-command-hook note)
+          (run-with-timer 0.5 nil note)))
       ;; normal-top-level, from where the builder stopped.
       (unwind-protect
           (startup--command-line-after-init)

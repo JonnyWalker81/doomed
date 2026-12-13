@@ -67,7 +67,18 @@ pub fn probe(kind: Probe, path: impl AsRef<Path>) -> bool {
 pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     let result = crate::host_calls::counted("stat", || std::fs::metadata(&path));
     if building() {
-        probed("stat", path.as_ref(), stat_json(&result));
+        probed("stat", path.as_ref(), stat_json(&result, false));
+    }
+    result
+}
+
+/// [`metadata`] for a caller that shows Lisp a directory's size and
+/// modification time (`file-newer-than-file-p').
+// HOST(pure): a stat
+pub fn metadata_timed(path: impl AsRef<Path>) -> io::Result<Metadata> {
+    let result = crate::host_calls::counted("stat", || std::fs::metadata(&path));
+    if building() {
+        probed("stat-timed", path.as_ref(), stat_json(&result, true));
     }
     result
 }
@@ -91,7 +102,18 @@ pub fn names_working_directory(dir: &Path) -> bool {
 pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     let result = crate::host_calls::counted("lstat", || std::fs::symlink_metadata(&path));
     if building() {
-        probed("lstat", path.as_ref(), stat_json(&result));
+        probed("lstat", path.as_ref(), stat_json(&result, false));
+    }
+    result
+}
+
+/// [`symlink_metadata`] for a caller that shows Lisp a directory's size
+/// and modification time (`file-attributes').
+// HOST(pure): a stat
+pub fn symlink_metadata_timed(path: impl AsRef<Path>) -> io::Result<Metadata> {
+    let result = crate::host_calls::counted("lstat", || std::fs::symlink_metadata(&path));
+    if building() {
+        probed("lstat-timed", path.as_ref(), stat_json(&result, true));
     }
     result
 }
@@ -202,7 +224,7 @@ impl Input {
     pub fn stat(&self) -> io::Result<Metadata> {
         let result = crate::host_calls::counted("fstat", || self.0.metadata());
         if let Some(path) = &self.1 {
-            probed("fstat", path, stat_json(&result));
+            probed("fstat", path, stat_json(&result, true));
         }
         result
     }
