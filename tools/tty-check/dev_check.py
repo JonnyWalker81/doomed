@@ -1407,6 +1407,181 @@ def magit_push(d, root):
     d.keys("q")
 
 
+# --- keys: evil, the user's bindings and leader keys, on the dashboard too ----
+
+KEYS_DUMP = os.path.join(HERE, "keys-dump.el") if "HERE" in globals() else os.path.join(os.path.dirname(os.path.abspath(__file__)), "keys-dump.el")
+
+
+def keys_dump_file(emacs):
+    return os.path.join(work(emacs), "keys.dump")
+
+
+def keys_project(emacs):
+    if os.path.exists(keys_dump_file(emacs)):
+        os.remove(keys_dump_file(emacs))
+    return edit_project(emacs)
+
+
+def keys_dump(d, label):
+    """The bindings active right now (buffer and evil state kept), appended under LABEL."""
+    count = d.lisp(f'(progn (load "{KEYS_DUMP}" nil t) (devcheck-keys-dump "{keys_dump_file(d.emacs)}" "{label}"))', quit=False)
+    if not count.isdigit() or int(count) < 50:
+        raise Failed(f"the {label} key dump wrote {count!r} bindings")
+
+
+def leader(d, keys, shows, what, timeout=10):
+    """SPC then KEYS, each alone; SHOWS on screen proves the command ran. Then C-g."""
+    d.keys(" ", *keys)
+    d.expect(shows if callable(shows) else (lambda sc: shows in sc.text()), what, timeout=timeout)
+    d.quit()
+    d.keys("\x1b")
+
+
+def keys_dashboard(d, root):
+    """`EDITOR FILE' starts in the user's dashboard: a Doom dashboard buffer in normal state."""
+    state = d.lisp('(format "%S" (list major-mode (bound-and-true-p evil-state) (buffer-name)))')
+    if "dashboard-mode" not in state or " normal " not in state:
+        raise Failed(f"the session did not start in the dashboard in normal state: {state}")
+    keys_dump(d, "dashboard")
+
+
+def keys_dashboard_leader(d, root):
+    # which-key lists the leader map: the user's own prefixes among Doom's.
+    d.keys(" ")
+    d.expect(lambda sc: "org-life" in sc.text() and "buffer" in sc.text() and "yank/copy" in sc.text(),
+             "SPC on the dashboard showed no which-key list with the user's prefixes", timeout=10)
+    d.keys("o")
+    d.expect(lambda sc: "Capture (DWIM)" in sc.text() and "agenda/review" in sc.text(), "SPC o showed no org-life list", timeout=10)
+    d.quit()
+    d.keys("\x1b")
+    leader(d, ["b", "b"], lambda sc: any("Switch to:" in l for l in minibuffer_rows(sc)), "SPC b b on the dashboard asked for no buffer")
+    leader(d, ["f", "f"], lambda sc: any("Find file" in l for l in minibuffer_rows(sc)), "SPC f f on the dashboard asked for no file")
+    leader(d, [" "], lambda sc: any("Fd" in l for l in minibuffer_rows(sc)), "SPC SPC on the dashboard opened no consult-fd prompt")
+    leader(d, [":"], lambda sc: any("M-x" in l for l in minibuffer_rows(sc)), "SPC : on the dashboard opened no M-x prompt")
+
+
+def keys_dashboard_motion(d, root):
+    """Evil motions move point in the dashboard (Doom snaps it to the
+    dashboard's buttons, so only the direction is asked), and `:' opens the ex line."""
+    d.keys("\x1b", "gg")
+    top = d.line()
+    d.keys("j")
+    down = d.line()
+    if down <= top:
+        raise Failed(f"j on the dashboard went from line {top} to {down}")
+    d.keys("G")
+    last = d.line()
+    if last < down:
+        raise Failed(f"G on the dashboard reached line {last}, above j's {down}")
+    d.keys("k")
+    if d.line() >= last and last != down:
+        raise Failed(f"k on the dashboard stayed on line {d.line()}")
+    d.keys("gg")
+    if d.line() != top:
+        raise Failed(f"gg on the dashboard reached line {d.line()}, not {top}")
+    d.keys(":")
+    d.expect(lambda sc: sc.lines()[-1].startswith(":"), ": on the dashboard opened no ex line")
+    d.quit()
+    d.keys("\x1b")
+
+
+def keys_states(d, root):
+    """The bindings of a file buffer in normal, insert and visual state."""
+    fresh_edit(d, root)
+    keys_dump(d, "file-normal")
+    d.keys("i")
+    if d.lisp("evil-state", quit=False) != "insert":
+        raise Failed("i did not enter insert state")
+    keys_dump(d, "file-insert")
+    d.keys("\x1b", "v")
+    if d.lisp("evil-state", quit=False) != "visual":
+        raise Failed("v did not enter visual state")
+    keys_dump(d, "file-visual")
+    d.keys("\x1b")
+    if d.lisp("evil-state") != "normal":
+        raise Failed("ESC did not return to normal state")
+
+
+def keys_user_bindings(d, root):
+    """The user's own leader keys and window keys do their work in a file buffer."""
+    path = fresh_edit(d, root) or os.path.join(root, "edit.txt")
+    # SPC y f: jr/copy-file-path.
+    d.keys(" ", "y", "f")
+    d.until("(format \"%s\" (car kill-ring))", lambda v: "edit.txt" in v, 10, "SPC y f copied no file path")
+    # SPC i u 4: a UUID at point.
+    # (The text is whatever the config's `uuidgen' call prints: under the
+    # sandbox PATH that is macOS uuidgen's usage text, in GNU too.)
+    d.keys("\x1b", "G", "o", "\x1b")
+    before = len(buffer_text(d))
+    d.keys(" ", "i", "u", "4")
+    d.until("(buffer-size)", lambda v: v.isdigit() and int(v) > before + 8, 10, "SPC i u 4 inserted nothing")
+    d.keys("\x1b")
+    # SPC f /: consult-line.
+    leader(d, ["f", "/"], lambda sc: any("Go to line" in l for l in minibuffer_rows(sc)), "SPC f / opened no consult-line prompt")
+    # C-h and C-l (the user's :n bindings) move between side-by-side windows.
+    d.keys(":vsplit\r")
+    d.s.settle()
+    edge = lambda: int(d.lisp("(car (window-edges))"))
+    d.keys("\x1b", "\x0c")
+    right = edge()
+    d.keys("\x08")
+    left = edge()
+    if not (left == 0 and right > 0):
+        raise Failed(f"C-l then C-h left the selected window at columns {right} then {left}")
+
+
+def keys_esc_then_ex(d, root):
+    """ESC then `:w' RET typed at a person's pace saves, from insert state
+    and while a slow command still runs.  The second is neomacs's own: it
+    reads the keyboard on a thread and knows the `:' came well after the
+    ESC, where GNU, busy when both arrived, reads Meta-: (and evaluates `w')."""
+    path = os.path.join(root, "edit.txt")
+    fresh_edit(d, root)
+    d.lisp("(progn (define-key evil-normal-state-map \"Q\" (lambda () (interactive) (let ((i 0)) (while (< i 40000000) (setq i (1+ i)))))) t)")
+    for slow in ((False, True) if d.emacs == "neomacs" else (False,)):
+        for gap in (0.15, 0.06, 0.04):
+            d.keys("\x1b")
+            d.s.settle(quiet=0.5, timeout=5)
+            before = read(path)
+            d.keys("i", "x")
+            if slow:
+                d.keys("\x1b")
+                d.s.send("Q")
+                time.sleep(0.1)
+            d.s.send("\x1b")
+            time.sleep(gap)
+            d.s.send(":w\r")
+            what = f"ESC, {gap * 1000:.0f} ms, :w RET" + (" during a slow command" if slow else " from insert state")
+            if not d.s.wait_for(lambda sc: read(path) != before or "Eval:" in sc.lines()[-1] or "Debugger" in sc.text(), 10) or read(path) == before:
+                raise Failed(f"{what} did not save\n{d.s.screen.dump()}")
+
+
+def keys_parity(d, root):
+    """Every binding dumped above is the one GNU Emacs has with this config."""
+    mine = keys_dump_file(d.emacs)
+    if d.emacs == "gnu":
+        if len(read(mine).splitlines()) < 2000:
+            raise Failed(f"GNU's key dump holds only {len(read(mine).splitlines())} lines")
+        return
+    gnu = keys_dump_file("gnu")
+    if not os.path.exists(gnu):
+        raise Failed(f"no GNU key dump at {gnu}: run --emacs gnu --only keys first")
+    # key-description spells the event `C-i' as <C-i> in GNU 31.2 and C-<i> here.
+    lines = lambda path: {l.replace("\tC-<i>\t", "\t<C-i>\t") for l in read(path).splitlines()}
+    a, b = lines(gnu), lines(mine)
+    # The global map differs by Emacs version (GNU is 31.2; neomacs carries
+    # newer Lisp: C-x W for C-x w, more C-x v keys) and by GNU's macOS build
+    # (its s- keys): counted, and excused where an active map only inherits it.
+    pair = lambda l: tuple(l.split("\t")[1:])
+    globally = {pair(l) for l in a ^ b if l.startswith("global-map\t")}
+    differs = sorted(l for l in a ^ b if not l.startswith("global-map\t") and pair(l) not in globally)
+    print(f"key bindings compared: {len(a & b)} the same; {len(globally)} global-map differences by Emacs version; {len(differs)} others", flush=True)
+    if differs:
+        raise Failed("bindings differ from GNU's:\n" + "\n".join(("- " if l in a else "+ ") + l for l in differs[:60]))
+
+
+
+
 SESSIONS = {
     "lsp-rust": (rust_project, "README.txt", [
         ("attach", rust_attach), ("diagnostics", rust_diagnostics), ("definition", rust_definition),
@@ -1431,6 +1606,9 @@ SESSIONS = {
         ("capture", org_capture), ("agenda", org_agenda), ("todo", org_todo), ("schedule", org_schedule),
         ("refile", org_refile), ("links", org_links), ("src", org_src), ("table", org_table),
         ("export", org_export), ("roam", org_roam)]),
+    "keys": (keys_project, "README.txt", [
+        ("dashboard", keys_dashboard), ("dashboard-leader", keys_dashboard_leader), ("dashboard-motion", keys_dashboard_motion),
+        ("states", keys_states), ("user-bindings", keys_user_bindings), ("esc-then-ex", keys_esc_then_ex), ("parity", keys_parity)]),
     "magit": (magit_project, "README.txt", [
         ("hunks", magit_hunks), ("commit-amend", magit_commit_amend), ("log", magit_log), ("branch", magit_branch),
         ("stash", magit_stash), ("merge-conflict", magit_merge_conflict), ("blame", magit_blame), ("push", magit_push)]),

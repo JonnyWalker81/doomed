@@ -263,6 +263,11 @@ impl Leaf<'_> {
     }
     /// Fprocess_status, for a process object.
     pub(crate) fn process_status(&mut self, proc: Value) -> Out {
+        // GNU's SIGCHLD handler records a child's exit whenever it happens,
+        // so a loop that only asks for the status sees it (rustic's
+        // `(while (eq (process-status proc) 'run) (sit-for 0.05))', whose
+        // `sit-for' returns at once while input is pending). Polled here.
+        self.reap_children();
         self.update_status(proc);
         let status = self.process(proc)?.get(Slot::Status);
         let mut symbol = self.pair(status).map_or(status, |(head, _)| head);

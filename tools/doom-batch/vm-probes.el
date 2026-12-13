@@ -112,3 +112,11 @@
 ;; which romacs's own calendar.el dropped.
 (probe calendar-setup-defined
   (progn (require 'calendar) (list (boundp 'calendar-setup) (default-value 'calendar-setup))))
+
+;; A child's exit shows in `process-status' with no wait in between: GNU's
+;; SIGCHLD handler records it.  rustic's format-on-save loops on exactly this.
+(probe process-status-sees-exit-unwaited
+  (let ((p (let ((process-connection-type nil)) (start-process "probe-true" nil "true")))
+        (end (+ (float-time) 3)))
+    (while (and (eq (process-status p) 'run) (< (float-time) end)))
+    (process-status p)))
