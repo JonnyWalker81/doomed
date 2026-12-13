@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Start Doom Emacs plus the user config in a terminal, in the batch harness's sandbox.
 
-usage: tools/doom-tty.py [--emacs neomacs|gnu] [--print] [ARGS...]
+usage: tools/doom-tty.py [--emacs doomed|gnu] [--print] [ARGS...]
 
-Runs `neomacs ARGS` (or the oracle, `emacs -nw ARGS`) in this terminal
+Runs `doomed ARGS` (or the oracle, `emacs -nw ARGS`) in this terminal
 against the private Doom install tools/doom-batch.py sets up: the sandbox
 HOME, whose ~/.config/emacs is the private install and ~/.doom.d the user's
 config (read only), and tools/doom-tty/site-start.el, which skips the
@@ -21,7 +21,7 @@ _spec.loader.exec_module(batch)
 SITE = REPO / "tools/doom-tty"
 
 
-def environment(emacs="neomacs"):
+def environment(emacs="doomed"):
     """The variables a sandboxed interactive run sets over the caller's environment."""
     home = batch.SANDBOX_HOME
     env = {"HOME": str(home), "DOOMDIR": str(home / ".doom.d") + "/",
@@ -33,20 +33,20 @@ def environment(emacs="neomacs"):
            # GNU here is nix's emacsWithPackages, whose site-lisp subdirs.el
            # puts its own directory first; ours comes after it and its
            # subdirs.el moves it back in front, so our site-start.el wins.
-           "EMACSLOADPATH": f"{SITE}:" if emacs == "neomacs" else f":{SITE}"}
-    if emacs == "neomacs":
+           "EMACSLOADPATH": f"{SITE}:" if emacs == "doomed" else f":{SITE}"}
+    if emacs == "doomed":
         env["ROMACS_RUNTIME_ROOT"] = os.environ.get("ROMACS_RUNTIME_ROOT", str(REPO / "vendor/romacs"))
         # The world store defaults under XDG_CACHE_HOME, the sandbox's here.
-        env.update({k: os.environ[k] for k in ("ROMACS_WORLD", "NEOMACS_INIT_WORLD", "NEOMACS_WORLD_STORE", "NEOMACS_WORLD_TRACE") if k in os.environ})
+        env.update({k: os.environ[k] for k in ("ROMACS_WORLD", "DOOMED_INIT_WORLD", "DOOMED_WORLD_STORE", "DOOMED_WORLD_TRACE") if k in os.environ})
     return env
 
 
-def argv(emacs="neomacs", args=()):
-    return ([str(batch.NEOMACS)] if emacs == "neomacs" else ["emacs", "-nw"]) + list(args)
+def argv(emacs="doomed", args=()):
+    return ([str(batch.DOOMED)] if emacs == "doomed" else ["emacs", "-nw"]) + list(args)
 
 
 def prepare():
-    """The sandbox and the neomacs profile, idempotently (tools/doom-batch.py's
+    """The sandbox and the doomed profile, idempotently (tools/doom-batch.py's
     setup), one caller at a time: setup rewrites the profile in place."""
     batch.SANDBOX_HOME.mkdir(parents=True, exist_ok=True)
     with open(batch.SANDBOX_HOME / ".doom-tty.lock", "w") as lock:
@@ -78,7 +78,7 @@ def _prepare():
 
 def main():
     args = sys.argv[1:]
-    emacs = "neomacs"
+    emacs = "doomed"
     if args[:1] == ["--emacs"]:
         emacs, args = args[1], args[2:]
     show = args[:1] == ["--print"]

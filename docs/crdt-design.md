@@ -1,6 +1,6 @@
 # Collaborative editing on Zed's `text` CRDT
 
-neomacs keeps romacs-store as its buffer text engine. Collaborative and multi-replica editing, as Zed does it, is a later feature built on Zed's `text` crate (`text::Buffer`, `text::Operation`, `text::Anchor`, `clock`). This document fixes the design now, so that adding the feature later does not mean reworking the edit path.
+doomed keeps romacs-store as its buffer text engine. Collaborative and multi-replica editing, as Zed does it, is a later feature built on Zed's `text` crate (`text::Buffer`, `text::Operation`, `text::Anchor`, `clock`). This document fixes the design now, so that adding the feature later does not mean reworking the edit path.
 
 The short answer is that the door is already open. Every text change in the VM goes through one place, and that place is where the later feature hooks in. Nothing has to be built today. Code written from today on must keep four invariants, listed in [What to do now](#what-to-do-now).
 
@@ -107,7 +107,7 @@ Because the mapping keeps the byte length, a store byte offset is the replica of
 
 Two alternatives were rejected:
 
-- **Fork `text`** and remove the `normalize_arc` call. The change is one line, but neomacs would then carry a patched copy of a 6,700-line crate across every Zed update. If the reserved byte ever matters to a user, ask Zed for a verbatim edit method instead.
+- **Fork `text`** and remove the `normalize_arc` call. The change is one line, but doomed would then carry a patched copy of a 6,700-line crate across every Zed update. If the reserved byte ever matters to a user, ask Zed for a verbatim edit method instead.
 - **A multi-byte escape**, such as a private-use character for `\r`. It frees all of ASCII, but it changes byte lengths, so every edit needs a CR-count lookup to translate offsets.
 
 ## Non-UTF-8 and unibyte buffers
@@ -128,7 +128,7 @@ A remote change enters the VM below `insdel.rs`, at the `Text::replace` level, t
 | Text properties | Local only. Remote text arrives with none | Font-lock refontifies it after the change. Shared properties are a later unit that uses anchors |
 | Overlays | Local only | Region, `hl-line`, and search highlights belong to one user |
 | `buffer-read-only`, `read-only` property, narrowing | Do not block a remote change | A remote change is a fact, not a request. `Text::validate_range` (text.rs:1727) checks only character boundaries, and the store edit uses `Place::whole` (text.rs:343) |
-| `before-change-functions`, `after-change-functions` | Run, with `neomacs-remote-change` bound to `t`. Errors are logged and do not stop the change | lsp-mode sends `didChange` from these hooks, and `syntax-ppss` flushes its cache from them. A change that stopped at one site would diverge from the others |
+| `before-change-functions`, `after-change-functions` | Run, with `doomed-remote-change` bound to `t`. Errors are logged and do not stop the change | lsp-mode sends `didChange` from these hooks, and `syntax-ppss` flushes its cache from them. A change that stopped at one site would diverge from the others |
 | A hook that edits the buffer during a remote batch | Refused | Mid-batch, the store has applied only part of what the replica already holds. A local change at that moment would be reported in the wrong coordinates |
 | `deactivate-mark` | Not set | A collaborator's typing must not drop the local region |
 | `buffer-undo-list` | No record for the remote change. Existing records are rebased | See [Undo](#undo) |
@@ -145,7 +145,7 @@ Emacs markers are positions that each site's own sequence of changes moves. Poin
 
 A user must not undo a collaborator's edit. Zed gets this from its history. Only `Buffer::edit` pushes onto the undo stack (zed `crates/text/src/text.rs:880`), and `apply_ops` never does (text.rs:903). `Buffer::undo` then emits an `Operation::Undo` that cancels edits by their ids, so concurrent text from others survives.
 
-neomacs keeps `buffer-undo-list`, because Doom's undo setup (undo-fu, `evil-undo`, vundo) reads and walks it directly. The remote path records no undo entries by construction. Undo records are made in `insdel.rs` (insdel.rs:545, insdel.rs:761, insdel.rs:802), above the `Text::replace` level where remote changes enter. The Lisp side needs one addition. After each remote change at position P that removes L bytes and inserts N, a Rust pass over `buffer-undo-list` rebases the position records:
+doomed keeps `buffer-undo-list`, because Doom's undo setup (undo-fu, `evil-undo`, vundo) reads and walks it directly. The remote path records no undo entries by construction. Undo records are made in `insdel.rs` (insdel.rs:545, insdel.rs:761, insdel.rs:802), above the `Text::replace` level where remote changes enter. The Lisp side needs one addition. After each remote change at position P that removes L bytes and inserts N, a Rust pass over `buffer-undo-list` rebases the position records:
 
 - `(BEG . END)` moves like a range. A remote insert strictly inside it splits it into two records, so undo deletes only the local text.
 - `(TEXT . POS)` and `(nil PROP VAL BEG . END)` move like positions. A position inside a remote deletion moves to the deletion's start.
@@ -172,11 +172,11 @@ Nothing inside `text::Buffer` bounds this, so the lifetime bounds it:
 Nothing on the edit path needs to change today. These invariants keep the later feature a local change:
 
 1. Every change to a multibyte buffer's text goes through the three `TextBody` funnel methods (text.rs:298-320). Only `text.rs` passes `Op::Insert`, `Op::Delete`, `Op::Overwrite`, or `Op::SetMultibyte` to the store, plus `bytes.rs` through the free functions for unibyte text. This holds today.
-2. neomacs code under `crates/` never edits buffer text except through VM entry points (Lisp commands or `Text::replace*`). The terminal frontend must not keep its own editable copy of a buffer.
+2. doomed code under `crates/` never edits buffer text except through VM entry points (Lisp commands or `Text::replace*`). The terminal frontend must not keep its own editable copy of a buffer.
 3. The unit of sharing is `TextBody`. New code must not split a text's edits across two bodies.
 4. A new place that replaces a text wholesale or changes its object kind joins the detach list in [Memory and lifetime](#memory-and-lifetime).
 
-One gap is open today. `TextBody::store_mut()` (text.rs:162) hands out `&mut StoreBuf`, so any VM code could call `apply` with a text op and skip the funnel. Every current caller uses it for markers, overlays, and properties only. A check encodes invariants 1 and 2. It prints nothing today, and it prints the offending line when someone adds a bypass (tried with a planted `b.apply(Op::Insert(ins), &mut place)` under `crates/neomacs/src/`):
+One gap is open today. `TextBody::store_mut()` (text.rs:162) hands out `&mut StoreBuf`, so any VM code could call `apply` with a text op and skip the funnel. Every current caller uses it for markers, overlays, and properties only. A check encodes invariants 1 and 2. It prints nothing today, and it prints the offending line when someone adds a bypass (tried with a planted `b.apply(Op::Insert(ins), &mut place)` under `crates/doomed/src/`):
 
 ```sh
 ! grep -rnE 'Op::(Insert|Delete|Overwrite|SetMultibyte)\b' vendor/romacs/crates crates --include='*.rs' \
@@ -185,14 +185,14 @@ One gap is open today. `TextBody::store_mut()` (text.rs:162) hands out `&mut Sto
 
 Run it from the repository root. Whoever owns `tools/` can add it to the repository's checks.
 
-If neomacs ever adopts the store's `Store` and `Txn` (store.rs:170-211), a commit replaces the head buffer whole, without going through `TextBody`. The observer would then have to read `Txn::ops()` at commit. The VM does not use `Txn` today.
+If doomed ever adopts the store's `Store` and `Txn` (store.rs:170-211), a commit replaces the head buffer whole, without going through `TextBody`. The observer would then have to read `Txn::ops()` at commit. The VM does not use `Txn` today.
 
 ## What to do later
 
 Each unit ends in a check. Do them in this order.
 
 1. **Add the seam.** Add the `replica` field and the `TextReplica` calls to the three funnel methods. Check: the typing-insert benchmark through `Text::replace` shows no measurable difference with the field present and off, and romacs's tests pass.
-2. **Write the replica adapter.** Put `text::Buffer`, the 0x1F mapping, and the UTF-8 gate behind `TextReplica` in a neomacs crate. Check: the convergence experiment, rewritten to drive the VM's `Text` instead of a bare store, passes 10,000 seeds, and each planted fault fails.
+2. **Write the replica adapter.** Put `text::Buffer`, the 0x1F mapping, and the UTF-8 gate behind `TextReplica` in a doomed crate. Check: the convergence experiment, rewritten to drive the VM's `Text` instead of a bare store, passes 10,000 seeds, and each planted fault fails.
 3. **Add the remote path.** Add a VM function that applies a remote change below `insdel.rs`, with the semantics in the table above. Check: ERT tests for a remote insert at point, into `read-only` text, and outside a narrowing, with the hook arguments `(BEG END OLD-LEN)` asserted.
 4. **Rebase the undo list.** Check: site A types `hello`, site B inserts `XY` inside it, A undoes, and only A's characters go. The same test passes through `evil-undo` and undo-fu.
 5. **Add join and leave.** Snapshot base text and operations, assign replica ids from 8, and detach on kill and on representation changes. Check: a site that joins mid-session converges with the others.

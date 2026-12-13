@@ -1,6 +1,6 @@
 ;;; keys-dump.el --- every key binding of a Doom session, as text -*- lexical-binding: t; -*-
 
-;; tools/tty-check/dev_check.py loads this in GNU Emacs and in neomacs and
+;; tools/tty-check/dev_check.py loads this in GNU Emacs and in doomed and
 ;; compares the two files: the user's leader map, evil's state maps, and
 ;; what the keys reach in the shown buffer (the dashboard, a file).  A
 ;; command is its symbol; an anonymous function is `fn', since the two

@@ -1,14 +1,14 @@
 //! Dynamic modules: tests/module/mt-module.c, a module that calls every
 //! emacs_env function, built with the system's C compiler and driven by
 //! tests/module/module-test.el. Its output must be GNU Emacs 31.2's, which
-//! tests/module/gnu-31.2.out holds; with NEOMACS_GNU_EMACS naming a GNU
+//! tests/module/gnu-31.2.out holds; with DOOMED_GNU_EMACS naming a GNU
 //! Emacs, that one is run too and must print the same. Skipped, saying so,
 //! when there is no `cc`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const NEOMACS: &str = env!("CARGO_BIN_EXE_neomacs");
+const DOOMED: &str = env!("CARGO_BIN_EXE_doomed");
 
 fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/module")
@@ -52,7 +52,7 @@ fn first_difference(a: &str, b: &str) -> Option<String> {
         match (a_lines.next(), b_lines.next()) {
             (None, None) => return None,
             (x, y) if x == y => continue,
-            (x, y) => return Some(format!("line {n}:\n  GNU     {x:?}\n  neomacs {y:?}")),
+            (x, y) => return Some(format!("line {n}:\n  GNU     {x:?}\n  doomed {y:?}")),
         }
     }
     None
@@ -64,15 +64,15 @@ fn every_env_function_matches_gnu() {
         eprintln!("module test skipped: no C compiler (set CC)");
         return;
     };
-    let ours = run(NEOMACS, &dir);
+    let ours = run(DOOMED, &dir);
     let expected = std::fs::read_to_string(source().join("gnu-31.2.out")).unwrap();
     if let Some(diff) = first_difference(&expected, &ours) {
-        panic!("neomacs differs from GNU 31.2's recorded output at {diff}");
+        panic!("doomed differs from GNU 31.2's recorded output at {diff}");
     }
-    if let Ok(gnu) = std::env::var("NEOMACS_GNU_EMACS") {
+    if let Ok(gnu) = std::env::var("DOOMED_GNU_EMACS") {
         let live = run(&gnu, &dir);
         if let Some(diff) = first_difference(&live, &ours) {
-            panic!("neomacs differs from {gnu} at {diff}");
+            panic!("doomed differs from {gnu} at {diff}");
         }
     }
 }

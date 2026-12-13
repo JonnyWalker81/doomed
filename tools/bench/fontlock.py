@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Font-lock throughput in the Doom batch session: GNU Emacs vs neomacs.
+"""Font-lock throughput in the Doom batch session: GNU Emacs vs doomed.
 
     python3 -I tools/bench/fontlock.py run --emacs gnu --tag gnu
-    python3 -I tools/bench/fontlock.py run --emacs neomacs --tag neo     # NEOMACS=... picks the binary
+    python3 -I tools/bench/fontlock.py run --emacs doomed --tag neo     # DOOMED=... picks the binary
     python3 -I tools/bench/fontlock.py compare gnu neo                   # timings side by side + face diff
 
 Runs tools/doom-batch/harness.el (strict, stages ac: Doom + the user's config, sandboxed
@@ -137,7 +137,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     default_dir = os.environ.get("FLB_DIR", str(Path(os.environ.get("DOOM_RUNS", REPO.parent)).parent / "flwork"))
     r = sub.add_parser("run")
-    r.add_argument("--emacs", choices=["gnu", "neomacs"], required=True)
+    r.add_argument("--emacs", choices=["gnu", "doomed"], required=True)
     r.add_argument("--tag", required=True)
     r.add_argument("--reps", type=int, default=5)
     r.add_argument("--file", default=str(Path(default_dir).parent / "bench-corpus/src40k.rs"))

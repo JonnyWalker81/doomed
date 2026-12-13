@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Doom's daily workflows through a pty, on tools/doom-tty.py's sandbox.
 
-One Doom session (neomacs, or `--emacs gnu' for GNU `emacs -nw' as the
+One Doom session (doomed, or `--emacs gnu' for GNU `emacs -nw' as the
 oracle) visits a scratch git repository and runs the workflows in order,
 each a check asserting on the reconstructed screen, on saved files or on
 Lisp state read back through a file. A second session starts Doom with a
@@ -35,7 +35,7 @@ ELISP_TEXT = ";;; code.el --- scratch  -*- lexical-binding: t -*-\n(defun code-s
 
 
 def work(emacs):
-    """EMACS's scratch directory: a GNU oracle run beside a neomacs one shares no files."""
+    """EMACS's scratch directory: a GNU oracle run beside a doomed one shares no files."""
     return os.path.join(t.SCRATCH, f"doom-{emacs}")
 
 
@@ -196,7 +196,7 @@ def check_evil(d, root):
         raise Failed("i did not enter insert state with evil's bar cursor-type")
     # GNU's terminal frames draw no `cursor-type' (they write no DECSCUSR,
     # and the user's init.el has no :os tty for evil-terminal-cursor-changer):
-    # its cursor stays a block.  neomacs draws `cursor-type' (tty_check.py's
+    # its cursor stays a block.  doomed draws `cursor-type' (tty_check.py's
     # minibuffer check), the bar a GUI Doom shows.
     if d.emacs == "gnu":
         d.s.settle()
@@ -450,7 +450,7 @@ def run(name, fn, timings, *args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--emacs", choices=("neomacs", "gnu"), default="neomacs")
+    parser.add_argument("--emacs", choices=("doomed", "gnu"), default="doomed")
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--planted-failure", action="store_true")
     args = parser.parse_args()

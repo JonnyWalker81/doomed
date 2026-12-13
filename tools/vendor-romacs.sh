@@ -41,7 +41,7 @@ cp "$src"/{Cargo.toml,Cargo.lock,COPYING,NOTICE,ARCHITECTURE.md,rust-toolchain.t
 (cd "$src" && git rev-parse HEAD) > "$dst/UPSTREAM_REV"
 printf '%s\n' $crates > "$dst/VENDORED_CRATES"
 python3 -I "$tools/trim-romacs-workspace.py" "$dst"
-# neomacs's changes to the crates, made against UPSTREAM_REV, in order: the
+# doomed's changes to the crates, made against UPSTREAM_REV, in order: the
 # macOS port, then the terminal frontend's (cell painting, terminal
 # identity), then what Doom needs of the VM and its Lisp
 # (tools/doom-batch.py measures it), then world images on macOS (startup
@@ -50,7 +50,7 @@ python3 -I "$tools/trim-romacs-workspace.py" "$dst"
 # input_was_pending redisplay rule), then startup's (romacs-startup.patch:
 # startup.el split where the init file ends so a session can resume there
 # from an image, recorded builds that key a world on what init read, the
-# grammar search's negative cache, and NEOMACS_LOAD_PROFILE's per-file
+# grammar search's negative cache, and DOOMED_LOAD_PROFILE's per-file
 # timings), then GNU dynamic modules (romacs-modules.patch: emacs_env_31,
 # module-load, module suffixes for load/require, user pointers and module
 # functions as `Object::Module', which world images refuse), then daily

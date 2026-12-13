@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Terminal-editor latency harness: neomacs against Neovim with the user's config.
+"""Terminal-editor latency harness: doomed against Neovim with the user's config.
 
 Drives each editor through a pseudo-terminal (120x40, TERM=xterm-256color), timestamps
 every read() of the pty, and checks from the editor (saved file, cursor position) that
@@ -7,8 +7,8 @@ each scenario's keys did their work. Python 3 standard library only. See README.
 
     python3 -I tools/bench/bench.py floor
     python3 -I tools/bench/bench.py selftest
-    python3 -I tools/bench/bench.py probe  --editors nvim-user,neomacs-doom
-    python3 -I tools/bench/bench.py run    --editors nvim-user,neomacs-doom --scenarios keystroke --runs 5
+    python3 -I tools/bench/bench.py probe  --editors nvim-user,doomed-doom
+    python3 -I tools/bench/bench.py run    --editors nvim-user,doomed-doom --scenarios keystroke --runs 5
 
 Method (details land in the JSON):
   * Latency = start of os.write(key) to the read() that returned the last byte of the
@@ -226,7 +226,7 @@ def reap_leftovers():
         pid = int(pid_s)
         for p in [pid] + [int(x) for x in rec.get("tree", [])]:
             name = proc_name(p) if alive(p) else ""
-            if name and (name == rec["name"] or name.startswith(("nvim", "neomacs", "emacs", "cat"))):
+            if name and (name == rec["name"] or name.startswith(("nvim", "doomed", "emacs", "cat"))):
                 try:
                     if p == pid:
                         os.killpg(p, signal.SIGKILL)
@@ -354,7 +354,7 @@ class Session:
 
     def send(self, b: bytes) -> float:
         if b.startswith(b"\x07") and len(b) > 1:
-            # C-g quits and discards the input queued behind it (GNU and neomacs alike): alone, then settle.
+            # C-g quits and discards the input queued behind it (GNU and doomed alike): alone, then settle.
             self.send(b"\x07")
             self.capture(quiet=0.2, first_timeout=0.3, timeout=3)
             b = b[1:]
@@ -371,7 +371,7 @@ class Session:
             os.write(self.fd, reply)
         data += d
         self.backlog += d
-        if self.stats_text or b"neomacs-stats" in self._tail + d:
+        if self.stats_text or b"doomed-stats" in self._tail + d:
             self.stats_text += d
         self._tail = d[-16:]
         for trig, rep in self.prompts:
@@ -690,8 +690,8 @@ def _doom(emacs):
         env.pop("DOOMPROFILE", None)
         env.update(mod.environment(emacs))
         env.update(TERM="xterm-256color", LANG="en_US.UTF-8", DOOM_TTY_NO_LSP="1")
-        if emacs == "neomacs":
-            env["NEOMACS_TTY_STATS"] = "1"
+        if emacs == "doomed":
+            env["DOOMED_TTY_STATS"] = "1"
         _DOOM[emacs] = (env, mod.argv(emacs, []))
     return _DOOM[emacs]
 
@@ -717,10 +717,10 @@ def _emacs_query(kind, path):
 
 
 EVIL_ESC = b"\x07"   # C-g: Doom's escape in every evil state, and nothing for the next byte to combine with
-NEOMACS_BIN = os.environ.get("NEOMACS", os.path.join(REPO, "target", "release", "neomacs"))
-NEOMACS_DOOM = Adapter(
-    name="neomacs-doom", label="neomacs with the user's Doom config (evil keys), tools/doom-tty.py sandbox, LSP held back",
-    argv=lambda f: _doom("neomacs")[1] + ([f] if f else []), env=lambda d: _doom("neomacs")[0],
+DOOMED_BIN = os.environ.get("DOOMED", os.path.join(REPO, "target", "release", "doomed"))
+DOOMED_DOOM = Adapter(
+    name="doomed-doom", label="doomed with the user's Doom config (evil keys), tools/doom-tty.py sandbox, LSP held back",
+    argv=lambda f: _doom("doomed")[1] + ([f] if f else []), env=lambda d: _doom("doomed")[0],
     esc=EVIL_ESC, quit_keys=EVIL_ESC + b"\x1b:(kill-emacs 0)\r",
     save=lambda p: EVIL_ESC + b":w! %s\r" % p.encode(), query=_emacs_query,
     keys=VIM_KEYS, goto=lambda n: EVIL_ESC + b"%dG0" % n, collect_stats=True, available=_doom_available,
@@ -728,17 +728,17 @@ NEOMACS_DOOM = Adapter(
     post_open=lambda p: EVIL_ESC + b"\x1b:" + ('(let ((w (get-buffer-window (get-file-buffer "%s")))) (select-window w) '
                                                '(delete-other-windows w))' % p).encode() + b"\r")
 EMACS_DOOM = dataclasses.replace(
-    NEOMACS_DOOM, name="emacs-doom", label="GNU emacs -nw 31.2 with the same Doom sandbox and config",
+    DOOMED_DOOM, name="emacs-doom", label="GNU emacs -nw 31.2 with the same Doom sandbox and config",
     argv=lambda f: _doom("gnu")[1] + ([f] if f else []), env=lambda d: _doom("gnu")[0], collect_stats=False)
-# vanilla neomacs: romacs Lisp, no init file, GNU Emacs keys. Only scenarios with a one-key Emacs equivalent run.
+# vanilla doomed: romacs Lisp, no init file, GNU Emacs keys. Only scenarios with a one-key Emacs equivalent run.
 EMACS_KEYS = {"j": b"\x0e", "k": b"\x10", "C-f": b"\x16", "x": b"\x04", "G": b"\x1b>"}
-NEOMACS = Adapter(
-    name="neomacs", label="neomacs, vanilla romacs Lisp, no init file, GNU Emacs keys",
-    argv=lambda f: [NEOMACS_BIN] + ([f] if f else []),
+DOOMED = Adapter(
+    name="doomed", label="doomed, vanilla romacs Lisp, no init file, GNU Emacs keys",
+    argv=lambda f: [DOOMED_BIN] + ([f] if f else []),
     # HOME is the run's scratch directory: the user's own would load their init file (and its
     # *Warnings* window took 9 of the 40 rows) and write to their ~/.config/emacs.
-    env=lambda d: _base_env(d, (("HOME", d), ("NEOMACS_TTY_STATS", "1"), ("ROMACS_RUNTIME_ROOT", os.environ.get("ROMACS_RUNTIME_ROOT", os.path.join(REPO, "vendor", "romacs"))))
-                            + tuple((k, os.environ[k]) for k in ("NEOMACS_WORLD_STORE",) if k in os.environ)),
+    env=lambda d: _base_env(d, (("HOME", d), ("DOOMED_TTY_STATS", "1"), ("ROMACS_RUNTIME_ROOT", os.environ.get("ROMACS_RUNTIME_ROOT", os.path.join(REPO, "vendor", "romacs"))))
+                            + tuple((k, os.environ[k]) for k in ("DOOMED_WORLD_STORE",) if k in os.environ)),
     esc=b"\x07", quit_keys=b"\x07\x1b:(kill-emacs 0)\r",
     save=lambda p: b"\x07\x1b:" + ('(write-region nil nil "%s")' % p).encode() + b"\r", query=_emacs_query,
     insert_on=b"", insert_off=b"", keys=EMACS_KEYS, goto=lambda n: b"\x07\x1bgg%d\r\x01" % n, collect_stats=True,
@@ -752,27 +752,27 @@ PLANTED = dataclasses.replace(
     NVIM_CLEAN, name="nvim-wrong", label="nvim --clean with every benchmark key remapped to a near miss",
     argv=lambda f: [NVIM_BIN, "--clean", "-n", "-c", WRONG_MAPS] + ([f] if f else []))
 
-# A second neomacs binary (NEOMACS_B), run alternately with the first for a before/after pair, with
-# its own Lisp tree when NEOMACS_B_ROOT names one (a binary and the Lisp it was built with go together;
+# A second doomed binary (DOOMED_B), run alternately with the first for a before/after pair, with
+# its own Lisp tree when DOOMED_B_ROOT names one (a binary and the Lisp it was built with go together;
 # ROMACS_RUNTIME_ROOT is the first binary's).
-NEOMACS_B_BIN = os.environ.get("NEOMACS_B", "")
+DOOMED_B_BIN = os.environ.get("DOOMED_B", "")
 
 
-def _neomacs_b_env(env):
-    root = os.environ.get("NEOMACS_B_ROOT")
+def _doomed_b_env(env):
+    root = os.environ.get("DOOMED_B_ROOT")
     return dict(env, ROMACS_RUNTIME_ROOT=root) if root else env
-NEOMACS_DOOM_B = dataclasses.replace(
-    NEOMACS_DOOM, name="neomacs-doom-b", label="neomacs-doom on the NEOMACS_B binary",
-    argv=lambda f: [NEOMACS_B_BIN] + _doom("neomacs")[1][1:] + ([f] if f else []),
-    env=lambda d: _neomacs_b_env(_doom("neomacs")[0]),
-    available=lambda: _doom_available() or ("" if os.path.exists(NEOMACS_B_BIN) else "set NEOMACS_B to a neomacs binary"))
-NEOMACS_B = dataclasses.replace(
-    NEOMACS, name="neomacs-b", label="vanilla neomacs on the NEOMACS_B binary",
-    argv=lambda f: [NEOMACS_B_BIN] + ([f] if f else []),
-    env=lambda d: _neomacs_b_env(NEOMACS.env(d)),
-    available=lambda: "" if os.path.exists(NEOMACS_B_BIN) else "set NEOMACS_B to a neomacs binary")
+DOOMED_DOOM_B = dataclasses.replace(
+    DOOMED_DOOM, name="doomed-doom-b", label="doomed-doom on the DOOMED_B binary",
+    argv=lambda f: [DOOMED_B_BIN] + _doom("doomed")[1][1:] + ([f] if f else []),
+    env=lambda d: _doomed_b_env(_doom("doomed")[0]),
+    available=lambda: _doom_available() or ("" if os.path.exists(DOOMED_B_BIN) else "set DOOMED_B to a doomed binary"))
+DOOMED_B = dataclasses.replace(
+    DOOMED, name="doomed-b", label="vanilla doomed on the DOOMED_B binary",
+    argv=lambda f: [DOOMED_B_BIN] + ([f] if f else []),
+    env=lambda d: _doomed_b_env(DOOMED.env(d)),
+    available=lambda: "" if os.path.exists(DOOMED_B_BIN) else "set DOOMED_B to a doomed binary")
 
-ADAPTERS = {a.name: a for a in (NVIM_USER, NVIM_CLEAN, NEOMACS, NEOMACS_DOOM, EMACS_DOOM, PLANTED, NEOMACS_DOOM_B, NEOMACS_B)}
+ADAPTERS = {a.name: a for a in (NVIM_USER, NVIM_CLEAN, DOOMED, DOOMED_DOOM, EMACS_DOOM, PLANTED, DOOMED_DOOM_B, DOOMED_B)}
 
 
 # ------------------------------------------------------------------------ stats helpers
@@ -1245,11 +1245,11 @@ def run_once(ad, scn, ctx):
             r.update(ok=False, why=f"forbidden child process started: {sorted(sess.forbidden_seen)}")
         if hasattr(sess, "settle_info"):
             r.setdefault("extras", {}).update({k: float(v) for k, v in sess.settle_info.items()})
-        m = re.search(rb"neomacs-stats ([^\r\n]*)", sess.stats_text)
+        m = re.search(rb"doomed-stats ([^\r\n]*)", sess.stats_text)
         if m:
             r["internal_stats"] = {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).decode().split())}
             # The snapshot's parts (romacs_vm::phase_times), when the binary reports them.
-            m = re.search(rb"neomacs-phases ([^\r\n]*)", sess.stats_text)
+            m = re.search(rb"doomed-phases ([^\r\n]*)", sess.stats_text)
             if m:
                 r["internal_stats"].update({k: float(v) for k, v in (kv.split("=") for kv in m.group(1).decode().split())})
     r["wall_s"] = time.time() - t
@@ -1314,11 +1314,11 @@ def system_info():
     return dict(date=datetime.datetime.now().isoformat(timespec="seconds"), machine=platform.platform(),
                 cpus=os.cpu_count(), python=platform.python_version(), nvim=ver([NVIM_BIN, "--version"]),
                 nvim_binary=NVIM_BIN, nvim_wrapper=NVIM_WRAPPER, emacs=ver(["emacs", "--version"]),
-                neomacs_binary=NEOMACS_BIN, neomacs_sha256=hashlib.sha256(open(NEOMACS_BIN, "rb").read()).hexdigest()[:16]
-                if os.path.exists(NEOMACS_BIN) else None,
-                runtime_root=os.environ.get("ROMACS_RUNTIME_ROOT"), neomacs_b_root=os.environ.get("NEOMACS_B_ROOT"),
-                neomacs_b_binary=NEOMACS_B_BIN, neomacs_b_sha256=hashlib.sha256(open(NEOMACS_B_BIN, "rb").read()).hexdigest()[:16]
-                if os.path.exists(NEOMACS_B_BIN) else None,
+                doomed_binary=DOOMED_BIN, doomed_sha256=hashlib.sha256(open(DOOMED_BIN, "rb").read()).hexdigest()[:16]
+                if os.path.exists(DOOMED_BIN) else None,
+                runtime_root=os.environ.get("ROMACS_RUNTIME_ROOT"), doomed_b_root=os.environ.get("DOOMED_B_ROOT"),
+                doomed_b_binary=DOOMED_B_BIN, doomed_b_sha256=hashlib.sha256(open(DOOMED_B_BIN, "rb").read()).hexdigest()[:16]
+                if os.path.exists(DOOMED_B_BIN) else None,
                 loadavg=os.getloadavg(), term=f"xterm-256color {COLS}x{ROWS}", pace_ms=PACE_S * 1e3,
                 idle=dict(window_s=IDLE_WINDOW_S, cpu_ms=IDLE_CPU_MS, timeout_s=IDLE_TIMEOUT_S))
 
@@ -1392,7 +1392,7 @@ def main():
     ap.add_argument("cmd", choices=["corpus", "floor", "run", "selftest", "probe", "reap"])
     ap.add_argument("--corpus", default=DEFAULT_CORPUS)
     ap.add_argument("--work", default=DEFAULT_WORK)
-    ap.add_argument("--editors", default="nvim-user,neomacs-doom,nvim-clean,neomacs,emacs-doom")
+    ap.add_argument("--editors", default="nvim-user,doomed-doom,nvim-clean,doomed,emacs-doom")
     ap.add_argument("--scenarios", default=",".join(SCENARIOS))
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--out", default="")

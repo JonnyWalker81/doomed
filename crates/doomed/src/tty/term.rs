@@ -80,7 +80,7 @@ pub fn settle_log() {
     let Some(path) = LOG.get() else { return };
     match std::fs::metadata(path) {
         Ok(meta) if meta.len() == 0 => { let _ = std::fs::remove_file(path); }
-        Ok(_) => eprintln!("neomacs: the session's stderr is in {}", path.display()),
+        Ok(_) => eprintln!("doomed: the session's stderr is in {}", path.display()),
         Err(_) => {}
     }
 }
@@ -165,7 +165,7 @@ fn redirect_stderr() {
     if unsafe { libc::isatty(2) } != 1 {
         return;
     }
-    let path = std::env::temp_dir().join(format!("neomacs-{}.log", std::process::id()));
+    let path = std::env::temp_dir().join(format!("doomed-{}.log", std::process::id()));
     let Ok(file) = std::fs::File::create(&path) else { return };
     use std::os::fd::IntoRawFd;
     let saved = unsafe { libc::dup(2) };

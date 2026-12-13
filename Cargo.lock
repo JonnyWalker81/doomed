@@ -342,6 +342,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "doomed"
+version = "0.0.1"
+dependencies = [
+ "libc",
+ "romacs-core",
+ "romacs-display-protocol",
+ "romacs-layout",
+ "romacs-layout-input",
+ "romacs-regex",
+ "romacs-vm",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -920,21 +935,6 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "rawpointer",
-]
-
-[[package]]
-name = "neomacs"
-version = "0.0.1"
-dependencies = [
- "libc",
- "romacs-core",
- "romacs-display-protocol",
- "romacs-layout",
- "romacs-layout-input",
- "romacs-regex",
- "romacs-vm",
- "rustc-hash",
- "serde_json",
 ]
 
 [[package]]

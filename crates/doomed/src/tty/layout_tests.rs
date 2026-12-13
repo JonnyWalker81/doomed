@@ -29,7 +29,7 @@ fn booted(text: &str) -> (Vm, Rc<RefCell<romacs_layout::LayoutEngine>>) {
     let lisp = crate::lisp_dir().unwrap();
     crate::boot(&mut vm, &lisp, &crate::load_path::batch_load_path(&lisp).unwrap()).unwrap();
     if !text.is_empty() {
-        let dir = std::env::temp_dir().join(format!("neomacs-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("doomed-layout-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("laid.txt");
         std::fs::write(&file, text).unwrap();

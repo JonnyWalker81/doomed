@@ -159,7 +159,7 @@ Doom's wrappers (`doom-module-error' (FILE INNER) and kin) are unwrapped."
                                 (and plant (expand-file-name plant)))))))
   (unless doom-harness--strict
     (advice-add 'load :around #'doom-harness--load))
-  (doom-harness--emit "start" "" (format "%s %s" (if (featurep 'romacs) "neomacs" "gnu") emacs-version)
+  (doom-harness--emit "start" "" (format "%s %s" (if (featurep 'romacs) "doomed" "gnu") emacs-version)
                       (if doom-harness--strict "strict" "tolerant") "" "" "" "")
   ;; GNU batch makes `trusted-content' :all; Doom's doom-emacs.el, which only
   ;; interactive sessions load, adds to it as the list it is there.

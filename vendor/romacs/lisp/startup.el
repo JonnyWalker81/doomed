@@ -775,7 +775,7 @@ It is the default value of the variable `top-level'."
   "What `normal-top-level' does once `command-line' returns or exits.
 OLD-FACE-FONT-RESCALE-ALIST is `face-font-rescale-alist' as it was
 before `command-line'.  A session restored from an image of the state
-the init file left (neomacs's init world) takes these steps itself."
+the init file left (doomed's init world) takes these steps itself."
 
         (when (featurep 'native-compile)
           (startup--update-eln-cache))
@@ -1713,7 +1713,7 @@ please check its value")
   "The rest of `command-line' once the init file is loaded.
 From `after-init-hook' on: the terminal's initialization, the remaining
 arguments (`command-line-1'), the daemon.  A session restored from an
-image of the state the init file left (neomacs's init world) takes these
+image of the state the init file left (doomed's init world) takes these
 steps itself."
   (setq after-init-time (current-time))
   ;; Display any accumulated warnings after all functions in

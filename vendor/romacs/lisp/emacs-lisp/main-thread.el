@@ -1,6 +1,6 @@
 ;;; main-thread.el --- GNU's mutexes and condition variables, for one thread  -*- lexical-binding: t -*-
 
-;; Part of neomacs's port of romacs; GPLv3 or later, as romacs.
+;; Part of doomed's port of romacs; GPLv3 or later, as romacs.
 
 ;;; Commentary:
 

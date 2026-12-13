@@ -1,4 +1,4 @@
-//! Where a load's time goes, with `NEOMACS_LOAD_PROFILE=FILE`: each
+//! Where a load's time goes, with `DOOMED_LOAD_PROFILE=FILE`: each
 //! loaded file's start and inclusive time, and the time spent reading
 //! files and forms, expanding top-level forms, compiling them and running
 //! them, each exclusive of the loads nested inside. A line of JSON per
@@ -24,7 +24,7 @@ struct Profile {
 
 thread_local! {
     static PROFILE: RefCell<Option<Profile>> = RefCell::new(
-        std::env::var_os("NEOMACS_LOAD_PROFILE").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok())
+        std::env::var_os("DOOMED_LOAD_PROFILE").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok())
             .map(|file| Profile { out: std::io::BufWriter::new(file), stack: vec![0], since: Instant::now(), totals: [0.0; 5], files: 0, depth: 0 }));
 }
 

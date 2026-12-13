@@ -15,9 +15,9 @@
 //! one. An image that is truncated, or whose digest no longer matches its
 //! manifest, is refused, and the session boots from source.
 //!
-//! The store is `--world-store DIR`, else `$NEOMACS_WORLD_STORE`, else
-//! `$XDG_CACHE_HOME/neomacs/worlds`, else `~/.cache/neomacs/worlds`.
-//! `ROMACS_WORLD=off` boots from source. `NEOMACS_WORLD_TRACE=1` says on
+//! The store is `--world-store DIR`, else `$DOOMED_WORLD_STORE`, else
+//! `$XDG_CACHE_HOME/doomed/worlds`, else `~/.cache/doomed/worlds`.
+//! `ROMACS_WORLD=off` boots from source. `DOOMED_WORLD_TRACE=1` says on
 //! stderr which way a session booted and why.
 
 use romacs_vm::Vm;
@@ -48,11 +48,11 @@ pub fn boot(store: Option<PathBuf>) -> Result<Vm, String> {
             // this executable's path): each rebuilt binary makes a new key,
             // and the images it leaves behind are ~160 MiB each.
             if let Err(error) = world.prune_family() {
-                eprintln!("neomacs-world: prune failed: {error}");
+                eprintln!("doomed-world: prune failed: {error}");
             }
             let result = build(&world, &lisp, &load_path);
             if let Err(error) = &result {
-                eprintln!("neomacs-world: build failed: {error}");
+                eprintln!("doomed-world: build failed: {error}");
             }
             std::process::exit(i32::from(result.is_err()))
         }
@@ -79,13 +79,13 @@ fn open(store: Option<PathBuf>, lisp: &Path, load_path: &[PathBuf]) -> Option<Wo
     }
 }
 
-/// `$NEOMACS_WORLD_STORE`, else `$XDG_CACHE_HOME/neomacs/worlds`, else
-/// `~/.cache/neomacs/worlds`: absolute paths only.
+/// `$DOOMED_WORLD_STORE`, else `$XDG_CACHE_HOME/doomed/worlds`, else
+/// `~/.cache/doomed/worlds`: absolute paths only.
 pub(crate) fn default_store() -> Option<PathBuf> {
     let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    absolute("NEOMACS_WORLD_STORE")
-        .or_else(|| absolute("XDG_CACHE_HOME").map(|c| c.join("neomacs/worlds")))
-        .or_else(|| absolute("HOME").map(|h| h.join(".cache/neomacs/worlds")))
+    absolute("DOOMED_WORLD_STORE")
+        .or_else(|| absolute("XDG_CACHE_HOME").map(|c| c.join("doomed/worlds")))
+        .or_else(|| absolute("HOME").map(|h| h.join(".cache/doomed/worlds")))
 }
 
 /// What keys the world beside the executable and its libraries: this
@@ -94,7 +94,7 @@ pub(crate) fn default_store() -> Option<PathBuf> {
 fn recipe(lisp: &Path, load_path: &[PathBuf]) -> Vec<String> {
     let exe = std::env::current_exe().map_or_else(|e| e.to_string(), |p| p.display().to_string());
     let path: Vec<String> = load_path.iter().map(|p| p.display().to_string()).collect();
-    vec!["consumer neomacs".into(), "launch batch".into(), format!("exe {exe}"), "geometry 80 25 1 1".into(),
+    vec!["consumer doomed".into(), "launch batch".into(), format!("exe {exe}"), "geometry 80 25 1 1".into(),
          format!("lisp {}", lisp.display()), format!("load-path {}", serde_json::to_string(&path).unwrap_or_default())]
 }
 
@@ -125,7 +125,7 @@ fn build(world: &World, lisp: &Path, load_path: &[PathBuf]) -> Result<usize, Str
 }
 
 fn trace(what: &serde_json::Value) {
-    if std::env::var_os("NEOMACS_WORLD_TRACE").is_some() {
-        eprintln!("neomacs-world: {what}");
+    if std::env::var_os("DOOMED_WORLD_TRACE").is_some() {
+        eprintln!("doomed-world: {what}");
     }
 }

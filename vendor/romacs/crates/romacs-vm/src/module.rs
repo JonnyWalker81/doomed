@@ -17,7 +17,7 @@
 //!   module calls back pushes and pops its own root frames above, so the
 //!   stack discipline holds. A local below the frame's base or past the
 //!   stack's top is refused (`invalid emacs_value`).
-//! - Globals: a Lisp vector in the variable slot `#:neomacs-module-globals`
+//! - Globals: a Lisp vector in the variable slot `#:doomed-module-globals`
 //!   (traced and forwarded as every slot is), beside a count per slot in
 //!   `Vm::module_globals`. `make_global_ref` of an object already global
 //!   counts it again and returns the same word, as GNU's hash table does;
@@ -68,9 +68,9 @@ const EXIT_THROW: c_int = 2;
 const VARIADIC: isize = -2;
 
 /// The globals' vector, a traced variable slot.
-const GLOBALS: &str = "#:neomacs-module-globals";
+const GLOBALS: &str = "#:doomed-module-globals";
 /// Each global's reference count, a vector of fixnums beside it.
-const GLOBAL_COUNTS: &str = "#:neomacs-module-global-counts";
+const GLOBAL_COUNTS: &str = "#:doomed-module-global-counts";
 
 /// The file name suffix of a module on this system (lread.c MODULES_SUFFIX).
 #[cfg(target_os = "macos")]
@@ -364,7 +364,7 @@ fn frame<'a>(env: *mut Env) -> &'a mut Frame {
 
 #[cold]
 fn fatal(message: &str) -> ! {
-    eprintln!("neomacs: {message}; aborting");
+    eprintln!("doomed: {message}; aborting");
     std::process::abort()
 }
 
@@ -1065,7 +1065,7 @@ unsafe extern "C" fn open_channel(env: *mut Env, process: EmacsValue) -> c_int {
         if cx.vm.object_if(process).is_none_or(|o| !matches!(o, Object::Process(_))) {
             return Err(cx.wrong_type("processp", process));
         }
-        let message = cx.vm.make_lisp_string(b"open_channel: pipe processes are not supported by neomacs modules".to_vec(), false);
+        let message = cx.vm.make_lisp_string(b"open_channel: pipe processes are not supported by doomed modules".to_vec(), false);
         Err(cx.signal("error", &[message, process]))
     })
 }

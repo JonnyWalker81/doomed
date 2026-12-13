@@ -1,18 +1,18 @@
-//! neomacs's emacsclient (src/bin/emacsclient.rs) against a neomacs server:
-//! its version is neomacs's `emacs-version' (with-editor takes no other),
+//! doomed's emacsclient (src/bin/emacsclient.rs) against a doomed server:
+//! its version is doomed's `emacs-version' (with-editor takes no other),
 //! and it evaluates, visits until `server-edit', and reports errors.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
-const NEOMACS: &str = env!("CARGO_BIN_EXE_neomacs");
+const DOOMED: &str = env!("CARGO_BIN_EXE_doomed");
 const CLIENT: &str = env!("CARGO_BIN_EXE_emacsclient");
 
-/// A private directory: HOME for neomacs (no world image is read or
+/// A private directory: HOME for doomed (no world image is read or
 /// written, `ROMACS_WORLD=off') and the server's socket directory.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("neomacs-client-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("doomed-client-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // server.el refuses a socket directory others can read.
@@ -20,8 +20,8 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn neomacs(home: &Path, eval: &str) -> Command {
-    let mut command = Command::new(NEOMACS);
+fn doomed(home: &Path, eval: &str) -> Command {
+    let mut command = Command::new(DOOMED);
     command.env("HOME", home).env("ROMACS_WORLD", "off").args(["--batch", "--eval", eval]);
     command
 }
@@ -31,9 +31,9 @@ fn client(args: &[&str]) -> Output {
 }
 
 #[test]
-fn version_is_neomacss_emacs_version() {
+fn version_is_doomeds_emacs_version() {
     let home = scratch("version");
-    let emacs = neomacs(&home, "(princ emacs-version)").output().unwrap();
+    let emacs = doomed(&home, "(princ emacs-version)").output().unwrap();
     let ours = client(&["--version"]);
     assert_eq!(String::from_utf8_lossy(&ours.stdout).trim(), format!("emacsclient {}", String::from_utf8_lossy(&emacs.stdout)));
 }
@@ -57,7 +57,7 @@ fn evaluates_visits_until_done_and_reports_errors() {
         "(progn (setq server-socket-dir {dir:?} server-name \"s\") (server-start) \
          (let ((end (+ (float-time) 60))) (while (< (float-time) end) (accept-process-output nil 0.1))))",
         dir = dir.to_string_lossy());
-    let _server = Server(neomacs(&dir, &serve).spawn().unwrap());
+    let _server = Server(doomed(&dir, &serve).spawn().unwrap());
     let started = Instant::now();
     while !socket.exists() {
         assert!(started.elapsed() < Duration::from_secs(60), "the server never made its socket");

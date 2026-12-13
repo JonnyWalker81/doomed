@@ -8,8 +8,8 @@
   "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
   "nvim_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
   "emacs": "GNU Emacs 31.2",
-  "neomacs_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-bin/neomacs-fix",
-  "neomacs_sha256": "e0300e7b4e53ca78",
+  "doomed_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-bin/doomed-fix",
+  "doomed_sha256": "e0300e7b4e53ca78",
   "loadavg": [
    4.5908203125,
    8.9248046875,
@@ -71,7 +71,7 @@
  },
  "scenarios": {
   "keystroke": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -180,7 +180,7 @@
    }
   },
   "keystroke_mid": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -289,7 +289,7 @@
    }
   },
   "edit_dd": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 50,
@@ -398,7 +398,7 @@
    }
   },
   "edit_x": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 40,
@@ -509,7 +509,7 @@
    }
   },
   "motion_j": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 100,
@@ -634,7 +634,7 @@
  },
  "raw": {
   "keystroke": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -20788,7 +20788,7 @@
    ]
   },
   "keystroke_mid": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -40942,7 +40942,7 @@
    ]
   },
   "edit_dd": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -46096,7 +46096,7 @@
    ]
   },
   "edit_x": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -50250,7 +50250,7 @@
    ]
   },
   "motion_j": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {

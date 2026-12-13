@@ -8,8 +8,8 @@
   "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
   "nvim_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
   "emacs": "GNU Emacs 31.2",
-  "neomacs_binary": "/Users/phantom/Repositories/neomacs/target/release/neomacs",
-  "neomacs_sha256": "5f762a044d4feb31",
+  "doomed_binary": "/Users/phantom/Repositories/doomed/target/release/doomed",
+  "doomed_sha256": "5f762a044d4feb31",
   "loadavg": [
    5.18994140625,
    4.04296875,

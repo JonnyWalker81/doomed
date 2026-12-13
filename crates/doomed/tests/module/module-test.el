@@ -3,7 +3,7 @@
 ;; Run with MT_DIR naming the directory holding the built modules:
 ;;   emacs -Q --batch -l module-test.el
 ;; Each line is `NAME: VALUE'; the same lines are expected from GNU Emacs
-;; and neomacs.  Nothing printed may depend on an address or a pid.
+;; and doomed.  Nothing printed may depend on an address or a pid.
 
 (defvar mt-dir (file-name-as-directory (getenv "MT_DIR")))
 (define-error 'mt-error "MT error")

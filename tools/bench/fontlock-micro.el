@@ -1,4 +1,4 @@
-;;; fontlock-micro.el --- per-primitive cost of rust-mode font-lock, GNU vs neomacs  -*- lexical-binding: t -*-
+;;; fontlock-micro.el --- per-primitive cost of rust-mode font-lock, GNU vs doomed  -*- lexical-binding: t -*-
 
 ;; Loaded by tools/bench/fontlock.py --el after Doom, like fontlock-bench.el.
 ;; Opens FLB_FILE in rustic-mode, fontifies it, then times the primitives
@@ -18,7 +18,7 @@
 (defmacro flm--case (name positions &rest body)
   "Time BODY at each of POSITIONS (point there), best of 5 passes; emit us/call and a checksum.
 The loop is byte-compiled under GNU, whose `load' of this file interprets it;
-neomacs compiles everything it loads."
+doomed compiles everything it loads."
   (declare (indent 2))
   `(let ((fn (lambda (positions)
                (let ((sum 0))

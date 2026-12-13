@@ -1118,7 +1118,7 @@ impl World {
         let log = host::open_store_file(self.file(".log"), host::StoreOpen::Write { create: true, truncate: true })?;
         // A recipe that names `UNPINNED` builds in the launcher's whole
         // environment, in the directory it names: a session world, whose
-        // recipe keys that environment itself (neomacs's init world).
+        // recipe keys that environment itself (doomed's init world).
         let unpinned = self.recipe.iter().find_map(|line| line.strip_prefix(UNPINNED)).map(PathBuf::from);
         let mut env = if unpinned.is_some() { host::env_snapshot() } else { pinned_env(&host::env_snapshot(), &pinned) };
         let cwd = unpinned.unwrap_or_else(|| pinned.join("cwd"));
@@ -1235,7 +1235,7 @@ impl World {
     /// (`host::Mode::Record`): the facts it reads are keyed, its effects
     /// happen, and nothing is pinned or noted. What it captures is the
     /// state its recipe leaves, which the launch re-establishes for its own
-    /// process (neomacs's init world).
+    /// process (doomed's init world).
     pub fn begin_recorded_build(&self) -> std::io::Result<()> {
         self.begin_build()?;
         let _ = host::leave_build();
@@ -1563,7 +1563,7 @@ impl World {
     }
 
     /// `prune_family` keeping at most MOST worlds, this one among them, and
-    /// those in use: a family whose worlds are large (neomacs's init world,
+    /// those in use: a family whose worlds are large (doomed's init world,
     /// a heap after a whole init file, ~830 MiB) keeps fewer.
     ///
     /// # Errors

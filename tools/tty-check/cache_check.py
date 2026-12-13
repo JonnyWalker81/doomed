@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Does neomacs paint the same screen with its redisplay caches on and off?
+"""Does doomed paint the same screen with its redisplay caches on and off?
 
-Runs the same scenes in two neomacs-doom sessions (tools/bench's sandbox): one as
-built, one with NEOMACS_NO_DISPLAY_CACHE=1, which turns off whole-snapshot reuse
+Runs the same scenes in two doomed-doom sessions (tools/bench's sandbox): one as
+built, one with DOOMED_NO_DISPLAY_CACHE=1, which turns off whole-snapshot reuse
 and the rows carried between full redisplays. After each step it waits for the
 screen to go quiet and compares the two grids cell by cell: character and SGR
 attributes (colours, bold, reverse ...) and the cursor.
@@ -154,15 +154,15 @@ def main():
     b.reap_leftovers()
     import atexit
     atexit.register(b.reap_all)
-    base = b.ADAPTERS["neomacs-doom"]
+    base = b.ADAPTERS["doomed-doom"]
     if why := base.available():
-        print(f"cache_check: neomacs-doom unavailable: {why}"); return 2
+        print(f"cache_check: doomed-doom unavailable: {why}"); return 2
 
     def with_env(extra):
         return dataclasses.replace(base, env=lambda d: {**base.env(d), **extra})
 
-    on = run(with_env({"NEOMACS_PLANT_STALE_ROWS": "1"} if a.plant else {}))
-    off = run(with_env({"NEOMACS_NO_DISPLAY_CACHE": "1"}))
+    on = run(with_env({"DOOMED_PLANT_STALE_ROWS": "1"} if a.plant else {}))
+    off = run(with_env({"DOOMED_NO_DISPLAY_CACHE": "1"}))
     bad = 0
     for (scene, step, (g1, c1)), (_, _, (g2, c2)) in zip(on, off):
         diffs = [(r, c) for r in range(len(g1)) for c in range(len(g1[r])) if g1[r][c] != g2[r][c]]

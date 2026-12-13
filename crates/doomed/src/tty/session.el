@@ -1,4 +1,4 @@
-;;; session.el --- neomacs's interactive terminal session -*- lexical-binding: t -*-
+;;; session.el --- doomed's interactive terminal session -*- lexical-binding: t -*-
 
 ;; Taken once the batch loadup chain has run (main.rs `boot'): what GNU's
 ;; C does for an `emacs -nw' session on its initial terminal frame before
@@ -46,7 +46,7 @@
   (defun make-terminal-frame (parameters)
     (if (frame-live-p (alist-get 'parent-frame parameters))
         (romacs--create-frame parameters)
-      (error "neomacs shows one top-level frame on a terminal")))
+      (error "doomed shows one top-level frame on a terminal")))
   ;; frame.c syms_of_frame: GNU 31 says so, and corfu shows its popup in a
   ;; child frame only then (`corfu--popup-support-p').
   (provide 'tty-child-frames)

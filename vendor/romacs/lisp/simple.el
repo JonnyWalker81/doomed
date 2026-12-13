@@ -7978,7 +7978,7 @@ not vscroll."
   "Move ARG buffer lines forward, as `line-move' does without `line-move-visual'."
   (let ((line-move-visual nil)) (line-move arg noerror)))
 
-;; GNU's, from simple.el of GNU 31.2 (neomacs): `line-move' above is
+;; GNU's, from simple.el of GNU 31.2 (doomed): `line-move' above is
 ;; native, but evil calls these two directly.
 (defun line-move-finish (column opoint forward &optional not-ipmh)
   (let ((repeat t))

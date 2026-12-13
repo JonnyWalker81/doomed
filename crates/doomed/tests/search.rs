@@ -6,7 +6,7 @@
 use romacs_regex::{pattern_reads_point, point_terminal_max_chars, regex_compile};
 use std::process::Command;
 
-const NEOMACS: &str = env!("CARGO_BIN_EXE_neomacs");
+const DOOMED: &str = env!("CARGO_BIN_EXE_doomed");
 
 fn compiled(pattern: &str) -> romacs_regex::CompiledPattern {
     regex_compile(pattern, false, false).unwrap()
@@ -82,9 +82,9 @@ const COMPARE: &str = r#"
 
 #[test]
 fn thing_at_point_looking_at_matches_the_lisp_loop() {
-    let home = std::env::temp_dir().join(format!("neomacs-search-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("doomed-search-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let out = Command::new(NEOMACS).env("HOME", &home).env("ROMACS_WORLD", "off")
+    let out = Command::new(DOOMED).env("HOME", &home).env("ROMACS_WORLD", "off")
         .args(["--batch", "--eval", COMPARE]).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     let (cases, first) = text.trim().split_once(' ').unwrap_or_else(|| panic!("no result: {text} {}", String::from_utf8_lossy(&out.stderr)));

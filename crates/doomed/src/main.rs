@@ -1,7 +1,7 @@
-//! neomacs: a terminal Emacs over the romacs Emacs Lisp VM.
+//! doomed: a terminal Emacs over the romacs Emacs Lisp VM.
 //!
-//! `neomacs [ARGS...]` edits in the terminal it runs in (tty/): GNU's
-//! `emacs -nw`. `neomacs --batch ARGS...` is GNU's batch session: a VM booted from
+//! `doomed [ARGS...]` edits in the terminal it runs in (tty/): GNU's
+//! `emacs -nw`. `doomed --batch ARGS...` is GNU's batch session: a VM booted from
 //! source through romacs's batch loadup chain
 //! (`lisp/session/romacs-loadup-bootstrap.el`), then startup.el's
 //! `command-line-1` over ARGS (`--eval`, `-l`, `-f`, `-L`, ...) and
@@ -69,7 +69,7 @@ fn finish(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("neomacs: {error}");
+            eprintln!("doomed: {error}");
             ExitCode::FAILURE
         }
     }
@@ -91,7 +91,7 @@ fn batch(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), S
     }
     let args: Vec<String> = args.collect();
     std::thread::Builder::new()
-        .name("neomacs-evaluator".into())
+        .name("doomed-evaluator".into())
         .stack_size(EVALUATOR_STACK_SIZE)
         .spawn(move || run(&args, quick, store))
         .map_err(|e| format!("spawn evaluator: {e}"))?

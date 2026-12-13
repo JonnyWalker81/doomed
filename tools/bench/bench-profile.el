@@ -1,6 +1,6 @@
 ;;; bench-profile.el --- CPU profile of a live session, as plain text  -*- lexical-binding: t -*-
 
-;; tools/bench/profile.py loads this into a running neomacs or GNU Emacs
+;; tools/bench/profile.py loads this into a running doomed or GNU Emacs
 ;; session through M-:, starts the sampling profiler, drives the editor,
 ;; then writes the samples aggregated per function: self (leaf frame) and
 ;; inclusive (anywhere on the stack), heaviest first.

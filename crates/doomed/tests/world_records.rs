@@ -11,7 +11,7 @@ use serde_json::json;
 /// the image stale. A pattern that asks a syntax table keys every name.
 #[test]
 fn a_matched_listing_keys_only_the_matching_names() {
-    let dir = std::env::temp_dir().join(format!("neomacs-matched-listing-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("doomed-matched-listing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.el"), "").unwrap();

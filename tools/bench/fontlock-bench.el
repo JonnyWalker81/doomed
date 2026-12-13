@@ -71,7 +71,7 @@ unless KEEP-SYNTAX."
     ;; Batch refuses `font-lock-mode' (font-core.el: noninteractive); an
     ;; interactive session has it on, through jit-lock.
     (let ((noninteractive nil)) (font-lock-mode 1))
-    (flb--emit "info" "editor" (if (featurep 'romacs) "neomacs" "gnu") emacs-version)
+    (flb--emit "info" "editor" (if (featurep 'romacs) "doomed" "gnu") emacs-version)
     (flb--emit "info" "mode" major-mode font-lock-mode (bound-and-true-p jit-lock-mode)
                font-lock-ensure-function (buffer-size) (count-lines (point-min) (point-max)))
     (flb--emit "info" "open-ms (find-file + user hook)" (format "%.1f" open-ms))

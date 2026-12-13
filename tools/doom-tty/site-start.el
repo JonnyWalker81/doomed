@@ -2,7 +2,7 @@
 
 ;; GNU's startup loads `site-run-file' (this file) before early-init
 ;; (startup.el `command-line'); tools/doom-tty.py puts its directory first
-;; on EMACSLOADPATH, so neomacs and GNU Emacs, the oracle, load it alike.
+;; on EMACSLOADPATH, so doomed and GNU Emacs, the oracle, load it alike.
 ;; Each function named here would reach outside the sandbox when the
 ;; user's config calls it (the keychain, Copilot's login and server); it
 ;; says it was skipped instead, as tools/doom-batch/harness.el records it.
@@ -41,7 +41,7 @@
 ;; the session must go on as GNU+Doom's does.  Doom loads it by DOOMDIR's
 ;; true name.  (`doom-load' drops the error unless the file's true name is
 ;; under `doom-user-dir', which a home-manager link into /nix/store is
-;; not: GNU and neomacs both go on silently with the user's config.)
+;; not: GNU and doomed both go on silently with the user's config.)
 (when (getenv "DOOM_TTY_PLANT_CONFIG_ERROR")
   (advice-add 'load :after
               (lambda (file &rest _)

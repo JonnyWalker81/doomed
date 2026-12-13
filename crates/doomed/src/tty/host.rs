@@ -43,7 +43,7 @@ impl LayoutHost for Layout {
     }
 }
 
-/// Timings the host keeps for its report (`NEOMACS_TTY_STATS`).
+/// Timings the host keeps for its report (`DOOMED_TTY_STATS`).
 #[derive(Debug, Default)]
 pub struct Stats {
     pub paints: u64,
@@ -80,7 +80,7 @@ impl Keyboard {
         let mut fds = [0 as RawFd; 2];
         // A pipe the evaluator polls with its other descriptors.
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            panic!("neomacs: no pipe for the keyboard thread");
+            panic!("doomed: no pipe for the keyboard thread");
         }
         for fd in fds {
             unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -88,7 +88,7 @@ impl Keyboard {
         unsafe { libc::fcntl(fds[0], libc::F_SETFL, libc::O_NONBLOCK) };
         let chunks = std::sync::Arc::new(std::sync::Mutex::new(VecDeque::new()));
         let (queue, notify) = (chunks.clone(), fds[1]);
-        let _ = std::thread::Builder::new().name("neomacs-keyboard".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("doomed-keyboard".into()).spawn(move || {
             let mut buf = [0u8; 4096];
             loop {
                 // The terminal's raw mode reads without waiting: wait here.
@@ -266,7 +266,7 @@ impl Terminal {
         }
         self.presentation += 1;
         let snapshot = &frame.frame;
-        if std::env::var_os("NEOMACS_TTY_DUMP").is_some() {
+        if std::env::var_os("DOOMED_TTY_DUMP").is_some() {
             for w in &snapshot.windows {
                 eprintln!("window {} at {},{} {}x{} start {} point {} text {:?} mode {:?}", w.snapshot.id, w.x, w.y, w.snapshot.width, w.snapshot.height,
                     w.snapshot.start_byte, w.snapshot.point_byte, w.snapshot.text.utf8.chars().take(80).collect::<String>(), w.snapshot.mode_line.as_ref().map(|m| m.utf8.clone()));

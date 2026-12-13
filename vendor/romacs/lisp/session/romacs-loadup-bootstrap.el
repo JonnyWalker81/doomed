@@ -69,8 +69,8 @@ and the reader use by default.")
 (load "cus-face.el" nil t t)
 (load "faces.el" nil t t)
 (load "loaddefs.el" nil t t)
-;; Autoloads of the GNU libraries neomacs restores (tools/restore-gnu-lisp.py).
-(load "neomacs-restored-loaddefs.el" nil t t)
+;; Autoloads of the GNU libraries doomed restores (tools/restore-gnu-lisp.py).
+(load "doomed-restored-loaddefs.el" nil t t)
 (load "button.el" nil t t)
 ;; loadup.el: add-hook is interpreted here, so gv is required now.
 (require 'gv)
@@ -235,9 +235,9 @@ and load nothing when none is."
 (load "replace.el" nil t t)
 (load "emacs-lisp/tabulated-list.el" nil t t)
 ;; GNU preloads buff-menu next (loadup.el); packages assume its
-;; `Buffer-menu-mode-map' and friends.  Taken from GNU 31.2 (neomacs).
+;; `Buffer-menu-mode-map' and friends.  Taken from GNU 31.2 (doomed).
 (load "buff-menu.el" nil t t)
-;; GNU's mutexes and condition variables, for the one thread (neomacs).
+;; GNU's mutexes and condition variables, for the one thread (doomed).
 (load "emacs-lisp/main-thread.el" nil t t)
 ;; loadup.el's window-system block (loadup.el:290-298): Romacs is a
 ;; graphical machine, and pinned GNU, a graphical build, preloads it in

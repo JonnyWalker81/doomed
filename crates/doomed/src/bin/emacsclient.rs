@@ -1,6 +1,6 @@
-//! neomacs's emacsclient: GNU's lib-src/emacsclient.c for a neomacs
+//! doomed's emacsclient: GNU's lib-src/emacsclient.c for a doomed
 //! server (server.el's `server-start'), so that with-editor, git's
-//! `GIT_EDITOR` and the shell find a client whose `--version` is neomacs's
+//! `GIT_EDITOR` and the shell find a client whose `--version` is doomed's
 //! own (with-editor accepts only one matching `emacs-version').
 //!
 //! `emacsclient [-n] [-s NAME] [-a EDITOR] [-q] [-u] [+LINE[:COL]] FILE...`
@@ -8,7 +8,7 @@
 //! done with them (`server-edit'); `-e EXPR...` evaluates and prints. A
 //! server that cannot be reached runs the alternate editor (`-a`,
 //! `ALTERNATE_EDITOR`) on the same arguments, as GNU's does. Frames of
-//! their own (`-c`, `-t`) are not offered: neomacs shows one terminal frame.
+//! their own (`-c`, `-t`) are not offered: doomed shows one terminal frame.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -16,7 +16,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// neomacs's `emacs-version' (the VM's emacs.c variable); tests/emacsclient.rs
+/// doomed's `emacs-version' (the VM's emacs.c variable); tests/emacsclient.rs
 /// checks the two agree.
 const VERSION: &str = "32.0.50";
 
@@ -70,7 +70,7 @@ fn main() -> ExitCode {
             "-q" | "--quiet" => o.quiet = true,
             "-u" | "--suppress-output" => o.suppress_output = true,
             "-c" | "--create-frame" | "-t" | "-nw" | "--tty" => {
-                eprintln!("emacsclient: neomacs shows one terminal frame; {arg} is not offered");
+                eprintln!("emacsclient: doomed shows one terminal frame; {arg} is not offered");
                 return ExitCode::FAILURE;
             }
             a if a == "-s" || a.starts_with("--socket-name") => match value(&mut i, "--socket-name") {

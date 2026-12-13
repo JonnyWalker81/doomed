@@ -303,7 +303,7 @@ diff --color -ruN base/romacs/lisp/emacs-lisp/main-thread.el romacs/lisp/emacs-l
 @@ -0,0 +1,78 @@
 +;;; main-thread.el --- GNU's mutexes and condition variables, for one thread  -*- lexical-binding: t -*-
 +
-+;; Part of neomacs's port of romacs; GPLv3 or later, as romacs.
++;; Part of doomed's port of romacs; GPLv3 or later, as romacs.
 +
 +;;; Commentary:
 +
@@ -460,8 +460,8 @@ diff --color -ruN base/romacs/lisp/session/romacs-loadup-bootstrap.el romacs/lis
  (load "cus-face.el" nil t t)
  (load "faces.el" nil t t)
  (load "loaddefs.el" nil t t)
-+;; Autoloads of the GNU libraries neomacs restores (tools/restore-gnu-lisp.py).
-+(load "neomacs-restored-loaddefs.el" nil t t)
++;; Autoloads of the GNU libraries doomed restores (tools/restore-gnu-lisp.py).
++(load "doomed-restored-loaddefs.el" nil t t)
  (load "button.el" nil t t)
  ;; loadup.el: add-hook is interpreted here, so gv is required now.
  (require 'gv)
@@ -470,9 +470,9 @@ diff --color -ruN base/romacs/lisp/session/romacs-loadup-bootstrap.el romacs/lis
  (load "replace.el" nil t t)
  (load "emacs-lisp/tabulated-list.el" nil t t)
 +;; GNU preloads buff-menu next (loadup.el); packages assume its
-+;; `Buffer-menu-mode-map' and friends.  Taken from GNU 31.2 (neomacs).
++;; `Buffer-menu-mode-map' and friends.  Taken from GNU 31.2 (doomed).
 +(load "buff-menu.el" nil t t)
-+;; GNU's mutexes and condition variables, for the one thread (neomacs).
++;; GNU's mutexes and condition variables, for the one thread (doomed).
 +(load "emacs-lisp/main-thread.el" nil t t)
  ;; loadup.el's window-system block (loadup.el:290-298): Romacs is a
  ;; graphical machine, and pinned GNU, a graphical build, preloads it in
@@ -484,7 +484,7 @@ diff --color -ruN base/romacs/lisp/simple.el romacs/lisp/simple.el
    "Move ARG buffer lines forward, as `line-move' does without `line-move-visual'."
    (let ((line-move-visual nil)) (line-move arg noerror)))
  
-+;; GNU's, from simple.el of GNU 31.2 (neomacs): `line-move' above is
++;; GNU's, from simple.el of GNU 31.2 (doomed): `line-move' above is
 +;; native, but evil calls these two directly.
 +(defun line-move-finish (column opoint forward &optional not-ipmh)
 +  (let ((repeat t))

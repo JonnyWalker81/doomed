@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Trim vendor/romacs/Cargo.toml to the vendored crates.
 
-The vendored crates stay their own workspace, excluded from the neomacs root,
+The vendored crates stay their own workspace, excluded from the doomed root,
 so their `workspace = true` keys resolve against upstream's tables. Cargo
 ignores [profile] and [patch] outside the root workspace, so those move to the
-neomacs root Cargo.toml by hand; here they are dropped.
+doomed root Cargo.toml by hand; here they are dropped.
 usage: tools/trim-romacs-workspace.py vendor/romacs
 """
 import re

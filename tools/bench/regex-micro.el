@@ -1,7 +1,7 @@
 ;;; regex-micro.el --- the Doom typing hot spots, alone, on the 3 MB corpus  -*- lexical-binding: t -*-
 
 ;; emacs --batch -l tools/bench/regex-micro.el FILE
-;; neomacs --batch -l tools/bench/regex-micro.el FILE
+;; doomed --batch -l tools/bench/regex-micro.el FILE
 ;; Prints milliseconds per call (median of 5) for the searches smartparens'
 ;; Rust filter and yasnippet-capf run on each typed character, with point
 ;; on line 20000, and the result so both editors are seen to do the same work.

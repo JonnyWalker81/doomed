@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Does a Doom session restored from the init world behave as a fresh start?
 
-neomacs keeps the state Doom's startup leaves as an image (the init world,
-crates/neomacs/src/tty/init_world.rs) and restores it on later starts.
+doomed keeps the state Doom's startup leaves as an image (the init world,
+crates/doomed/src/tty/init_world.rs) and restores it on later starts.
 This drives Doom sessions (tools/doom-tty.py's sandbox, a private world
 store) with a site-start file of its own ahead of the sandbox's (the
 planted-config-error check's mechanism: a Lisp file startup loads), which
@@ -66,8 +66,8 @@ def config_with(marker):
     """The check's startup file, setting MARKER."""
     path = os.path.join(SITE, "site-start.el")
     with open(path, "w") as f:
-        f.write(f'(setq neomacs-check-marker "{marker}")\n'
-                '(setq neomacs-check-env (getenv "NEOMACS_CHECK_VALUE"))\n'
+        f.write(f'(setq doomed-check-marker "{marker}")\n'
+                '(setq doomed-check-env (getenv "DOOMED_CHECK_VALUE"))\n'
                 ';; then the sandbox\'s own (tools/doom-tty/site-start.el)\n'
                 '(let ((load-path (remove (directory-file-name (file-name-directory load-file-name)) load-path)))\n'
                 '  (load "site-start" t t))\n')
@@ -76,7 +76,7 @@ def config_with(marker):
 
 def setup():
     shutil.rmtree(WORK, ignore_errors=True)
-    listed = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), ".cache/neomacs/preload-features.el")
+    listed = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), ".cache/doomed/preload-features.el")
     if os.path.exists(listed):
         os.remove(listed)
     os.makedirs(STORE)
@@ -92,7 +92,7 @@ def config_keyed():
     read = set()
     for manifest in glob.glob(os.path.join(STORE, "*.json")):
         m = json.load(open(manifest))
-        if any("consumer neomacs-init" == line for line in m.get("recipe", [])):
+        if any("consumer doomed-init" == line for line in m.get("recipe", [])):
             read |= {os.path.realpath(r["path"]) for r in m.get("records", []) if r.get("kind") == "file-read"}
     doomdir = dc.doom_tty.batch.DOOMDIR
     config = {os.path.realpath(os.path.join(doomdir, n)) for n in ("init.el", "config.el")}
@@ -123,18 +123,18 @@ def builders_idle(timeout=300):
 def session(directory, name, extra=None, cols=120, rows=36, lisp=None):
     """A Doom session started in DIRECTORY on NAME; what it reports, and
     what LISP (evaluated after) returns."""
-    sandbox = dc.doom_tty.environment("neomacs")["EMACSLOADPATH"]
-    env = {"EMACSLOADPATH": f"{SITE}:{sandbox}", "NEOMACS_WORLD_STORE": STORE}
+    sandbox = dc.doom_tty.environment("doomed")["EMACSLOADPATH"]
+    env = {"EMACSLOADPATH": f"{SITE}:{sandbox}", "DOOMED_WORLD_STORE": STORE}
     env.update(extra or {})
     cwd = os.getcwd()
     os.chdir(os.path.join(WORK, directory))
     try:
-        d = dc.Doom("neomacs", [name], env, size=(cols, rows))
+        d = dc.Doom("doomed", [name], env, size=(cols, rows))
     finally:
         os.chdir(cwd)
     try:
-        got = d.lisp('(list (bound-and-true-p neomacs-init-world-restored) (bound-and-true-p neomacs-check-marker) '
-                     '(bound-and-true-p neomacs-check-env) (abbreviate-file-name default-directory) '
+        got = d.lisp('(list (bound-and-true-p doomed-init-world-restored) (bound-and-true-p doomed-check-marker) '
+                     '(bound-and-true-p doomed-check-env) (abbreviate-file-name default-directory) '
                      '(mapconcat (lambda (w) (file-name-nondirectory (or (buffer-file-name (window-buffer w)) ""))) (window-list) "") (frame-width) (frame-height) (bound-and-true-p doom-modeline-mode))')
         if isinstance(lisp, list):
             return got, [d.lisp(expr, timeout=60) for expr in lisp]
@@ -186,21 +186,21 @@ def real_session(planted):
         for rel in STATE_FILES:
             path = os.path.join(emacsdir, rel)
             saved[path] = open(path, "rb").read() if os.path.exists(path) else None
-    root = dc.project("neomacs")
+    root = dc.project("doomed")
     notes = os.path.join(root, "notes.org")
     # The sandbox's state files outlive a run: this run's own marks.
-    nonce = f"neomacs-check-{os.getpid()}-{int(time.time())}"
+    nonce = f"doomed-check-{os.getpid()}-{int(time.time())}"
     recent = os.path.join(WORK, "dir1", f"{nonce}.txt")
     with open(recent, "w") as f:
         f.write("recent\n")
-    sandbox = dc.doom_tty.environment("neomacs")["EMACSLOADPATH"]
-    env = {"EMACSLOADPATH": f"{SITE}:{sandbox}", "NEOMACS_WORLD_STORE": STORE}
-    d = dc.Doom("neomacs", [os.path.join(root, "evil.txt")], env)
+    sandbox = dc.doom_tty.environment("doomed")["EMACSLOADPATH"]
+    env = {"EMACSLOADPATH": f"{SITE}:{sandbox}", "DOOMED_WORLD_STORE": STORE}
+    d = dc.Doom("doomed", [os.path.join(root, "evil.txt")], env)
     try:
-        if d.lisp("(bound-and-true-p neomacs-init-world-restored)") != "t":
+        if d.lisp("(bound-and-true-p doomed-init-world-restored)") != "t":
             raise Failed("the working session did not start from the image")
         d.lisp(f'(progn (add-to-history (quote minibuffer-history) "{nonce}") '
-               f'(setf (alist-get (quote neomacs-check) transient-history) (list "{nonce}")) t)')
+               f'(setf (alist-get (quote doomed-check) transient-history) (list "{nonce}")) t)')
         d.visit(recent)
         failed = []
         for name in REAL_WORKFLOWS:
@@ -215,7 +215,7 @@ def real_session(planted):
     if d.s.status != 0:
         raise Failed(f"the working session did not exit cleanly: {d.s.status}")
     # A new file in Doom's cache directory keys nothing.
-    stray = os.path.join(emacsdir, ".local/cache/neomacs-check-stray")
+    stray = os.path.join(emacsdir, ".local/cache/doomed-check-stray")
     with open(stray, "w") as f:
         f.write("x\n")
     for path, data in saved.items():
@@ -227,7 +227,7 @@ def real_session(planted):
     try:
         got, seen = session("dir1", "dir1.txt", lisp=[
             f'(and (member "{nonce}" minibuffer-history) t)',
-            '(alist-get (quote neomacs-check) transient-history)',
+            '(alist-get (quote doomed-check) transient-history)',
             f'(progn (recentf-mode 1) (and (member "{recent}" (mapcar (function expand-file-name) recentf-list)) t))',
             f'(with-current-buffer (find-file-noselect "{notes}") (goto-char (point-min)) '
             # The text alone: Jinx's jit-lock marks it (`fontified', and in GNU `jinx--pending').
@@ -254,7 +254,7 @@ def run_checks(planted):
     # The first restored session lists what startup loaded that the image
     # lacked and has it rebuilt with them; the next ones find nothing new.
     builders_idle()
-    listed = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), ".cache/neomacs/preload-features.el")
+    listed = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), ".cache/doomed/preload-features.el")
     if not os.path.exists(listed):
         raise Failed(f"the first restored session listed no startup loads in {listed}")
     # Loading those can make startup load a few more: the list settles
@@ -279,12 +279,12 @@ def run_checks(planted):
         return
     # A session's history (savehist, a file every session rewrites, which
     # the image is not keyed on) reaches the next restored session.
-    got, saved = session("dir1", "dir1.txt", lisp='(progn (add-to-history (quote minibuffer-history) "neomacs-check-history") '
+    got, saved = session("dir1", "dir1.txt", lisp='(progn (add-to-history (quote minibuffer-history) "doomed-check-history") '
                          '(savehist-save) (bound-and-true-p savehist-mode))')
     expect("warm start, history saved", got, True, "A", "dir1", "dir1.txt")
     if not saved.startswith("t"):
         raise Failed(f"savehist-mode is off in Doom: {saved}")
-    got, history = session("dir2", "dir2.txt", cols=100, rows=30, lisp='(and (member "neomacs-check-history" minibuffer-history) t)')
+    got, history = session("dir2", "dir2.txt", cols=100, rows=30, lisp='(and (member "doomed-check-history" minibuffer-history) t)')
     expect("other directory, file and size", got, True, "A", "dir2", "dir2.txt", size=(100, 30))
     if not history.startswith("t"):
         raise Failed("the last session's history is not in the restored session's")
@@ -296,7 +296,7 @@ def run_checks(planted):
     # directory.  (A name that stays is another matter here: the config
     # visits an Org file while it loads, and projectile lists every
     # directory above it for a project marker.)
-    stray = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), f".neomacs-check-stray-{os.getpid()}")
+    stray = os.path.join(str(dc.doom_tty.batch.SANDBOX_HOME), f".doomed-check-stray-{os.getpid()}")
     open(stray, "w").close()
     os.remove(stray)
     expect("the home directory's modification time changed", session("dir1", "dir1.txt"), True, "A", "dir1", "dir1.txt")
@@ -307,9 +307,9 @@ def run_checks(planted):
         expect(f"per-window variable {block}", got, True, "A", "dir1", "dir1.txt")
         if block not in seen:
             raise Failed(f"the restored session's REX_BLOCK is {seen}, not {block}")
-    expect("environment changed", session("dir1", "dir1.txt", {"NEOMACS_CHECK_VALUE": "x"}), False, "A", "dir1", "dir1.txt", env="x")
+    expect("environment changed", session("dir1", "dir1.txt", {"DOOMED_CHECK_VALUE": "x"}), False, "A", "dir1", "dir1.txt", env="x")
     builders_idle()
-    expect("environment kept", session("dir1", "dir1.txt", {"NEOMACS_CHECK_VALUE": "x"}), True, "A", "dir1", "dir1.txt", env="x")
+    expect("environment kept", session("dir1", "dir1.txt", {"DOOMED_CHECK_VALUE": "x"}), True, "A", "dir1", "dir1.txt", env="x")
     config_with("B")
     expect("startup file edited", session("dir1", "dir1.txt"), False, "B", "dir1", "dir1.txt")
     builders_idle()

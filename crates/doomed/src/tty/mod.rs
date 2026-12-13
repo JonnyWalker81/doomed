@@ -1,4 +1,4 @@
-//! `neomacs [FILE...]`: an editing session in the terminal it runs in.
+//! `doomed [FILE...]`: an editing session in the terminal it runs in.
 //!
 //! The VM lays its frame out in the terminal's character cells, one pixel
 //! a cell (`romacs_layout::LayoutEngine::cells`), and has no window system
@@ -35,14 +35,14 @@ const ECHO: &str = include_str!("echo.el");
 /// GNU's `emacs -nw ARGS`: ARGS as startup.el's `command-line' takes
 /// them (`-q', `-Q', `--init-directory', `--debug-init'), then
 /// `command-line-1' (files to visit, `-l', `-f', `--eval', `+LINE').
-/// `-nw' is the C's in GNU: every neomacs session is a terminal's.
+/// `-nw' is the C's in GNU: every doomed session is a terminal's.
 pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
     let start = Instant::now();
     let args: Vec<String> = args.into_iter().filter(|a| !matches!(a.as_str(), "-nw" | "--no-window-system")).collect();
     let wake = match term::enter() {
         Ok(wake) => wake,
         Err(error) => {
-            eprintln!("neomacs: {error}");
+            eprintln!("doomed: {error}");
             return ExitCode::FAILURE;
         }
     };
@@ -50,7 +50,7 @@ pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
     let size = term::size();
     splash::start(start, size);
     let session = std::thread::Builder::new()
-        .name("neomacs-evaluator".into())
+        .name("doomed-evaluator".into())
         .stack_size(super::EVALUATOR_STACK_SIZE)
         .spawn(move || session(&args, store, wake, caps, size, start));
     let result = match session {
@@ -63,16 +63,16 @@ pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("neomacs: {error}");
+            eprintln!("doomed: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-/// `neomacs --init-world-refresh COLS ROWS` (init_world.rs).
+/// `doomed --init-world-refresh COLS ROWS` (init_world.rs).
 pub fn refresh_init_world(store: Option<std::path::PathBuf>, cols: u16, rows: u16) {
     let refresher = std::thread::Builder::new()
-        .name("neomacs-evaluator".into())
+        .name("doomed-evaluator".into())
         .stack_size(super::EVALUATOR_STACK_SIZE)
         .spawn(move || init_world::refresh(store, cols, rows));
     if let Ok(thread) = refresher {
@@ -80,12 +80,12 @@ pub fn refresh_init_world(store: Option<std::path::PathBuf>, cols: u16, rows: u1
     }
 }
 
-/// `neomacs --world-store STORE --init-world-build COLS ROWS`: the init
+/// `doomed --world-store STORE --init-world-build COLS ROWS`: the init
 /// world's builder (init_world.rs), started by a launch, on an evaluator
 /// thread with the session's stack.
 pub fn build_init_world(store: Option<std::path::PathBuf>, cols: u16, rows: u16) -> ExitCode {
     let builder = std::thread::Builder::new()
-        .name("neomacs-evaluator".into())
+        .name("doomed-evaluator".into())
         .stack_size(super::EVALUATOR_STACK_SIZE)
         .spawn(move || init_world::build(store, cols, rows));
     match builder {
@@ -94,7 +94,7 @@ pub fn build_init_world(store: Option<std::path::PathBuf>, cols: u16, rows: u16)
             ExitCode::FAILURE
         }
         Err(error) => {
-            eprintln!("neomacs: spawn evaluator: {error}");
+            eprintln!("doomed: spawn evaluator: {error}");
             ExitCode::FAILURE
         }
     }
@@ -158,7 +158,7 @@ fn session(args: &[String], store: Option<std::path::PathBuf>, wake: std::os::fd
         std::process::exit(code)
     })));
     vm.set_host_input(Some(Box::new(Terminal::new(engine, wake, caps, (cols, rows), stats.clone()))));
-    if std::env::var_os("NEOMACS_TTY_STATS").is_some() {
+    if std::env::var_os("DOOMED_TTY_STATS").is_some() {
         let booted = start.elapsed();
         stats.borrow_mut().booted = Some(booted);
     }
@@ -204,9 +204,9 @@ pub(crate) fn setup(vm: &mut romacs_vm::Vm, cols: u16, rows: u16, caps: Caps) ->
     Ok(engine)
 }
 
-/// With `NEOMACS_TTY_STATS` set, the session's timings to stderr on exit.
+/// With `DOOMED_TTY_STATS` set, the session's timings to stderr on exit.
 fn report_stats(stats: &Stats, start: Instant) {
-    if std::env::var_os("NEOMACS_TTY_STATS").is_none() {
+    if std::env::var_os("DOOMED_TTY_STATS").is_none() {
         return;
     }
     let first = stats.first_paint.map(|t| t.duration_since(start));
@@ -214,11 +214,11 @@ fn report_stats(stats: &Stats, start: Instant) {
     let mut keys = stats.key_to_paint.clone();
     keys.sort();
     let at = |q: f64| keys.get(((keys.len() as f64 - 1.0) * q).round() as usize).map_or(f64::NAN, |d| ms(*d));
-    eprintln!("neomacs-stats booted_ms={:.1} started_ms={:.1} first_paint_ms={:.1} paints={} layout_ms={:.3} render_ms={:.3} snapshot_ms={:.3} bytes={} keys={} key_to_paint_ms_p50={:.3} p90={:.3} max={:.3}",
+    eprintln!("doomed-stats booted_ms={:.1} started_ms={:.1} first_paint_ms={:.1} paints={} layout_ms={:.3} render_ms={:.3} snapshot_ms={:.3} bytes={} keys={} key_to_paint_ms_p50={:.3} p90={:.3} max={:.3}",
         stats.booted.map_or(f64::NAN, ms), stats.started.map_or(f64::NAN, ms), first.map_or(f64::NAN, ms),
         stats.paints, ms(stats.layout), ms(stats.render), ms(stats.snapshot), stats.bytes, stats.keys, at(0.5), at(0.9), at(1.0));
     // The snapshot's parts, summed over the session (romacs_vm::phase_times).
     let mut phases: Vec<String> = romacs_vm::phase_times().iter().map(|(name, time)| format!("{name}_ms={:.3}", ms(*time))).collect();
     phases.extend(romacs_vm::tallies().iter().map(|(name, n)| format!("{name}={n}")));
-    eprintln!("neomacs-phases {}", phases.join(" "));
+    eprintln!("doomed-phases {}", phases.join(" "));
 }

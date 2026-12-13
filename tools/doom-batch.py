@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Load Doom Emacs plus a user config in batch and tally every failure.
 
-usage: tools/doom-batch.py [--emacs neomacs|gnu] [--strict] [--plant]
+usage: tools/doom-batch.py [--emacs doomed|gnu] [--strict] [--plant]
                            [--stages ac] [--save NAME] [--compare NAME]
 
-Runs tools/doom-batch/harness.el under neomacs (or GNU Emacs, the oracle)
+Runs tools/doom-batch/harness.el under doomed (or GNU Emacs, the oracle)
 against a private Doom install and prints a ranked tally of failures by
 category: missing primitive, wrong arity, unsupported feature, void
 function, void variable, signalled error, reader, crash.
@@ -14,7 +14,7 @@ Paths (environment, defaults beside this checkout):
   DOOM_HOME      the sandbox HOME, made here    (<repo>/../doom-home)
   DOOMDIR        the user config, read only     ($HOME/.doom.d)
   DOOM_RUNS      saved tallies                  (<repo>/../doom-runs)
-  NEOMACS        the neomacs binary             (<repo>/target/release/neomacs)
+  DOOMED        the doomed binary             (<repo>/target/release/doomed)
   ROMACS_RUNTIME_ROOT  its Lisp tree            (<repo>/vendor/romacs)
 """
 import argparse, collections, importlib.util, os, re, subprocess, sys, time
@@ -30,10 +30,10 @@ RUNS = Path(os.environ.get("DOOM_RUNS", REPO.parent / "doom-runs"))
 # Doom keys its profile init file (init.MAJOR.MINOR.el) and straight build dir on the
 # running Emacs's version.  The private install's profile and build-31.2 were synced
 # by GNU 31.2, the oracle on PATH (its build-31.1, three months older than the
-# config, lacks packages the config loads, such as diff-review).  neomacs is 32.0:
-# its profile is tools/doom-neomacs-profile.py's, as on a user's install.
+# config, lacks packages the config loads, such as diff-review).  doomed is 32.0:
+# its profile is tools/doomed-profile.py's, as on a user's install.
 SYNCED_VERSION = "31.2"
-NEOMACS_VERSION = "32.0"
+DOOMED_VERSION = "32.0"
 
 
 def _load(name):
@@ -43,7 +43,7 @@ def _load(name):
     return module
 
 
-PROFILE = _load("doom-neomacs-profile")
+PROFILE = _load("doomed-profile")
 REAL_EMACSDIR = str(Path.home() / ".config/emacs") + "/"
 
 
@@ -62,7 +62,7 @@ def setup():
             link.symlink_to(target)
     profile = EMACSDIR / ".local/etc/@"
     for init in sorted(profile.glob("init.*.el")):
-        if init.name.endswith(".orig.el") or init.is_symlink() or init.name == f"init.{NEOMACS_VERSION}.el":
+        if init.name.endswith(".orig.el") or init.is_symlink() or init.name == f"init.{DOOMED_VERSION}.el":
             continue
         orig = init.with_suffix(".orig.el")
         if not orig.exists():
@@ -71,7 +71,7 @@ def setup():
         text = orig.read_text(encoding="utf-8")
         text = text.replace(REAL_EMACSDIR, str(EMACSDIR) + "/").replace("~/.config/emacs/", str(EMACSDIR) + "/")
         orig.with_name(orig.name.replace(".orig.el", ".el")).write_text(text, encoding="utf-8")
-    # neomacs reads the GNU 31.2 profile, as a user's install does.
+    # doomed reads the GNU 31.2 profile, as a user's install does.
     PROFILE.derive(EMACSDIR, SYNCED_VERSION)
 
 
@@ -89,18 +89,18 @@ def env_for(emacs, out, strict, plant, stages):
         env["DOOM_HARNESS_PLANT"] = str(PLANT)
     else:
         env.pop("DOOM_HARNESS_PLANT", None)
-    if emacs == "neomacs":
+    if emacs == "doomed":
         env.setdefault("ROMACS_RUNTIME_ROOT", str(REPO / "vendor/romacs"))
     return env
 
 
-NEOMACS = Path(os.environ.get("NEOMACS", REPO / "target/release/neomacs"))  # ROMACS_RUNTIME_ROOT picks its Lisp tree
+DOOMED = Path(os.environ.get("DOOMED", REPO / "target/release/doomed"))  # ROMACS_RUNTIME_ROOT picks its Lisp tree
 
 
 def emacs_cmd(emacs):
     if emacs == "gnu":
         return ["emacs", "--batch", "-l", str(HARNESS)]
-    return [str(NEOMACS), "--batch", "-l", str(HARNESS)]
+    return [str(DOOMED), "--batch", "-l", str(HARNESS)]
 
 
 def gnu_subrs():
@@ -215,7 +215,7 @@ def daily_report(emacs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--emacs", choices=["neomacs", "gnu"], default="neomacs")
+    ap.add_argument("--emacs", choices=["doomed", "gnu"], default="doomed")
     ap.add_argument("--strict", action="store_true", help="plain load: a failure aborts its file (gate verdicts)")
     ap.add_argument("--plant", action="store_true", help="also load planted failures")
     ap.add_argument("--stages", default="ac")

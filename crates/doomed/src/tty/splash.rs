@@ -23,7 +23,7 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 /// Show the notice on a COLS by ROWS terminal until `stop`, counting from START.
 pub fn start(start: Instant, (cols, rows): (u16, u16)) {
     PENDING.store(true, Ordering::SeqCst);
-    let _ = std::thread::Builder::new().name("neomacs-splash".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("doomed-splash".into()).spawn(move || {
         std::thread::sleep(DELAY);
         let mut tick = 0usize;
         loop {
@@ -32,7 +32,7 @@ pub fn start(start: Instant, (cols, rows): (u16, u16)) {
                 if !PENDING.load(Ordering::SeqCst) {
                     return;
                 }
-                let title = "neomacs";
+                let title = "doomed";
                 let status = format!("{} Loading… {:.1}s", SPINNER[tick % SPINNER.len()], start.elapsed().as_secs_f32());
                 let row = (rows / 2).max(1);
                 let column = |text: &str| (cols.saturating_sub(text.chars().count() as u16) / 2) + 1;

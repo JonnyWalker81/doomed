@@ -11,7 +11,7 @@
 --- a/crates/romacs-vm/src/load_profile.rs	1969-12-31 16:00:00
 +++ b/crates/romacs-vm/src/load_profile.rs	2026-12-11 20:47:17
 @@ -0,0 +1,69 @@
-+//! Where a load's time goes, with `NEOMACS_LOAD_PROFILE=FILE`: each
++//! Where a load's time goes, with `DOOMED_LOAD_PROFILE=FILE`: each
 +//! loaded file's start and inclusive time, and the time spent reading
 +//! files and forms, expanding top-level forms, compiling them and running
 +//! them, each exclusive of the loads nested inside. A line of JSON per
@@ -37,7 +37,7 @@
 +
 +thread_local! {
 +    static PROFILE: RefCell<Option<Profile>> = RefCell::new(
-+        std::env::var_os("NEOMACS_LOAD_PROFILE").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok())
++        std::env::var_os("DOOMED_LOAD_PROFILE").and_then(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).ok())
 +            .map(|file| Profile { out: std::io::BufWriter::new(file), stack: vec![0], since: Instant::now(), totals: [0.0; 5], files: 0, depth: 0 }));
 +}
 +
@@ -270,7 +270,7 @@
 -        let mut env = pinned_env(&host::env_snapshot(), &pinned);
 +        // A recipe that names `UNPINNED` builds in the launcher's whole
 +        // environment, in the directory it names: a session world, whose
-+        // recipe keys that environment itself (neomacs's init world).
++        // recipe keys that environment itself (doomed's init world).
 +        let unpinned = self.recipe.iter().find_map(|line| line.strip_prefix(UNPINNED)).map(PathBuf::from);
 +        let mut env = if unpinned.is_some() { host::env_snapshot() } else { pinned_env(&host::env_snapshot(), &pinned) };
 +        let cwd = unpinned.unwrap_or_else(|| pinned.join("cwd"));
@@ -297,7 +297,7 @@
 +    /// (`host::Mode::Record`): the facts it reads are keyed, its effects
 +    /// happen, and nothing is pinned or noted. What it captures is the
 +    /// state its recipe leaves, which the launch re-establishes for its own
-+    /// process (neomacs's init world).
++    /// process (doomed's init world).
 +    pub fn begin_recorded_build(&self) -> std::io::Result<()> {
 +        self.begin_build()?;
 +        let _ = host::leave_build();
@@ -339,7 +339,7 @@
      }
  
 +    /// `prune_family` keeping at most MOST worlds, this one among them, and
-+    /// those in use: a family whose worlds are large (neomacs's init world,
++    /// those in use: a family whose worlds are large (doomed's init world,
 +    /// a heap after a whole init file, ~830 MiB) keeps fewer.
 +    ///
 +    /// # Errors
@@ -377,7 +377,7 @@
 +  "What `normal-top-level' does once `command-line' returns or exits.
 +OLD-FACE-FONT-RESCALE-ALIST is `face-font-rescale-alist' as it was
 +before `command-line'.  A session restored from an image of the state
-+the init file left (neomacs's init world) takes these steps itself."
++the init file left (doomed's init world) takes these steps itself."
 +
          (when (featurep 'native-compile)
            (startup--update-eln-cache))
@@ -414,7 +414,7 @@
 +  "The rest of `command-line' once the init file is loaded.
 +From `after-init-hook' on: the terminal's initialization, the remaining
 +arguments (`command-line-1'), the daemon.  A session restored from an
-+image of the state the init file left (neomacs's init world) takes these
++image of the state the init file left (doomed's init world) takes these
 +steps itself."
    (setq after-init-time (current-time))
    ;; Display any accumulated warnings after all functions in

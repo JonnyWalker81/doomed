@@ -1,5 +1,5 @@
 ;;; vm-probes.el --- VM behaviours Doom needed fixed; output must match GNU's  -*- lexical-binding: t -*-
-;; Run by tools/doom-batch/probes.sh under neomacs and GNU Emacs, which diffs them.
+;; Run by tools/doom-batch/probes.sh under doomed and GNU Emacs, which diffs them.
 
 (defmacro probe (name &rest body)
   `(princ (format "%s: %S\n" ',name (condition-case err (progn ,@body) (error (list 'error err))))))

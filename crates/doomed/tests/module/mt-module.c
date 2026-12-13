@@ -1,6 +1,6 @@
 /* A test module that exercises every emacs_env function of emacs-module.h
    (Emacs 31).  tests/module.rs builds it and runs module-test.el against it
-   in neomacs and, when one is installed, GNU Emacs; the outputs must agree.
+   in doomed and, when one is installed, GNU Emacs; the outputs must agree.
 
    Variants for module-load's failures: -DMT_NO_GPL (no
    plugin_is_GPL_compatible), -DMT_NO_INIT (no emacs_module_init),

@@ -1462,17 +1462,17 @@ diff --color -ruN --exclude target preperf/crates/romacs-vm/src/shown_rows.rs cu
 +
 +/// Whether redisplay reuses what it showed before: a window's whole last
 +/// snapshot (`Vm::reuse_shown`) and the rows carried from one full
-+/// redisplay to the next. `NEOMACS_NO_DISPLAY_CACHE` set turns both off;
++/// redisplay to the next. `DOOMED_NO_DISPLAY_CACHE` set turns both off;
 +/// the screen must be the same either way (tools/tty-check/cache_check.py).
 +pub(crate) fn display_caches() -> bool {
 +    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+    *ON.get_or_init(|| std::env::var_os("NEOMACS_NO_DISPLAY_CACHE").is_none())
++    *ON.get_or_init(|| std::env::var_os("DOOMED_NO_DISPLAY_CACHE").is_none())
 +}
-+/// `NEOMACS_PLANT_STALE_ROWS` set plants a stale-cache bug: carried rows
++/// `DOOMED_PLANT_STALE_ROWS` set plants a stale-cache bug: carried rows
 +/// skip the overlay changes since, so cache_check.py can show it catches one.
 +fn stale_rows_planted() -> bool {
 +    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-+    *ON.get_or_init(|| std::env::var_os("NEOMACS_PLANT_STALE_ROWS").is_some())
++    *ON.get_or_init(|| std::env::var_os("DOOMED_PLANT_STALE_ROWS").is_some())
 +}
 +
  impl Walk {

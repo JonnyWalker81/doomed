@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Time from launch to a usable screen, through a pty (tools/bench's harness).
 
-usage: startup.py --editors nvim-user,neomacs-doom --runs 5 [--cases nofile,file] [--out FILE.json]
+usage: startup.py --editors nvim-user,doomed-doom --runs 5 [--cases nofile,file] [--out FILE.json]
 
 A run spawns the editor (with no file, or on a small file), waits for its
 first screen with a mode line, then types `:` and waits for the `:` prompt
@@ -12,8 +12,8 @@ on the bottom row: the editor took a key. It reports, from the spawn:
 - idle_s: until the process tree used under 20 ms of CPU in a second.
 
 Editors run alternately, each run in a fresh directory, every editor with
-HOME in that directory (neomacs-doom keeps tools/doom-tty.py's sandbox
-HOME). `NEOMACS_STARTUP_ENV=K=V,...` adds variables to the neomacs runs
+HOME in that directory (doomed-doom keeps tools/doom-tty.py's sandbox
+HOME). `DOOMED_STARTUP_ENV=K=V,...` adds variables to the doomed runs
 (for example ROMACS_WORLD=off).
 """
 import argparse, json, os, re, select, shutil, statistics, sys, time
@@ -67,8 +67,8 @@ def env_for(ad, d):
     env = dict(ad.env_for(d))
     if ad.name.startswith("nvim"):
         env["HOME"] = d
-    if ad.name.startswith("neomacs"):
-        for kv in filter(None, os.environ.get("NEOMACS_STARTUP_ENV", "").split(",")):
+    if ad.name.startswith("doomed"):
+        for kv in filter(None, os.environ.get("DOOMED_STARTUP_ENV", "").split(",")):
             k, _, v = kv.partition("=")
             env[k] = v
     return env
@@ -102,7 +102,7 @@ def one(ad, d, case):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--editors", default="nvim-user,neomacs-doom")
+    ap.add_argument("--editors", default="nvim-user,doomed-doom")
     ap.add_argument("--cases", default="nofile,file")
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--work", default=os.path.join(b.SCRATCH, "startup-work"))

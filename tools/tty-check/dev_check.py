@@ -2,7 +2,7 @@
 """Daily development workflows through a pty, on tools/doom-tty.py's sandbox.
 
 doom_check.py's sibling: the work the user does every day in their Doom
-config, each workflow one Doom session (neomacs, or `--emacs gnu' for GNU
+config, each workflow one Doom session (doomed, or `--emacs gnu' for GNU
 `emacs -nw', the oracle) on a scratch project, its checks in order, each
 asserting what the user would see on screen and the real effect (a file
 on disk, a git object, a server process).
@@ -1213,7 +1213,7 @@ def org_ctrl_return(d, root):
     """C-RET adds an item of the same kind below, from normal and insert state.
     The key is sent as a terminal with the kitty keyboard protocol reports
     it (`CSI 13 ; 5 u'), which GNU's terminal does not read."""
-    if d.emacs != "neomacs":
+    if d.emacs != "doomed":
         return
     path = os.path.join(root, "items.org")
     write(path, "* List\n- first\n- [ ] box\n")
@@ -1610,13 +1610,13 @@ def keys_user_bindings(d, root):
 
 def keys_esc_then_ex(d, root):
     """ESC then `:w' RET typed at a person's pace saves, from insert state
-    and while a slow command still runs.  The second is neomacs's own: it
+    and while a slow command still runs.  The second is doomed's own: it
     reads the keyboard on a thread and knows the `:' came well after the
     ESC, where GNU, busy when both arrived, reads Meta-: (and evaluates `w')."""
     path = os.path.join(root, "edit.txt")
     fresh_edit(d, root)
     d.lisp("(progn (define-key evil-normal-state-map \"Q\" (lambda () (interactive) (let ((i 0)) (while (< i 40000000) (setq i (1+ i)))))) t)")
-    if d.emacs == "neomacs":
+    if d.emacs == "doomed":
         # A terminal with the kitty keyboard protocol reports the escape
         # key as `CSI 27 u': the escape key however soon a key follows.
         d.keys("\x1b")
@@ -1626,7 +1626,7 @@ def keys_esc_then_ex(d, root):
         d.s.send("\x1b[27u:w\r")
         if not d.s.wait_for(lambda sc: read(path) != before or "Eval:" in sc.lines()[-1] or "Debugger" in sc.text(), 10) or read(path) == before:
             raise Failed(f"`CSI 27 u' :w RET in one write did not save\n{d.s.screen.dump()}")
-    for slow in ((False, True) if d.emacs == "neomacs" else (False,)):
+    for slow in ((False, True) if d.emacs == "doomed" else (False,)):
         for gap in (0.15, 0.06, 0.04):
             d.keys("\x1b")
             d.s.settle(quiet=0.5, timeout=5)
@@ -1657,7 +1657,7 @@ def keys_parity(d, root):
     # key-description spells the event `C-i' as <C-i> in GNU 31.2 and C-<i> here.
     lines = lambda path: {l.replace("\tC-<i>\t", "\t<C-i>\t") for l in read(path).splitlines()}
     a, b = lines(gnu), lines(mine)
-    # The global map differs by Emacs version (GNU is 31.2; neomacs carries
+    # The global map differs by Emacs version (GNU is 31.2; doomed carries
     # newer Lisp: C-x W for C-x w, more C-x v keys) and by GNU's macOS build
     # (its s- keys): counted, and excused where an active map only inherits it.
     pair = lambda l: tuple(l.split("\t")[1:])
@@ -1732,7 +1732,7 @@ def run_session(emacs, name, only_checks=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--emacs", choices=("neomacs", "gnu"), default="neomacs")
+    parser.add_argument("--emacs", choices=("doomed", "gnu"), default="doomed")
     parser.add_argument("--only", nargs="*", help="SESSION or SESSION/CHECK")
     parser.add_argument("--planted-failure", action="store_true")
     args = parser.parse_args()

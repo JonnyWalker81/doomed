@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Lisp CPU profile of one benchmark action inside a live Doom session (neomacs-doom or emacs-doom).
+"""Lisp CPU profile of one benchmark action inside a live Doom session (doomed-doom or emacs-doom).
 
-    python3 -I tools/bench/profile.py open  --editor neomacs-doom --file src   # (find-file FILE) after startup
-    python3 -I tools/bench/profile.py keys  --editor neomacs-doom --file src --keys j --n 100 --line 10000
-    python3 -I tools/bench/profile.py insert --editor neomacs-doom --file src --n 100 --line 20000
+    python3 -I tools/bench/profile.py open  --editor doomed-doom --file src   # (find-file FILE) after startup
+    python3 -I tools/bench/profile.py keys  --editor doomed-doom --file src --keys j --n 100 --line 10000
+    python3 -I tools/bench/profile.py insert --editor doomed-doom --file src --n 100 --line 20000
 
 Writes the aggregated profile (bench-profile.el) to --out and prints it. Uses bench.py's adapters,
 so the session is the one the benchmark measures, with the same process-group reaping.
@@ -30,7 +30,7 @@ def lisp(sess, form):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["open", "keys", "insert"])
-    ap.add_argument("--editor", default="neomacs-doom")
+    ap.add_argument("--editor", default="doomed-doom")
     ap.add_argument("--file", default="src")
     ap.add_argument("--keys", default="j")
     ap.add_argument("--n", type=int, default=100)

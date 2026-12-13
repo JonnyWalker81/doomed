@@ -8,8 +8,8 @@
   "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
   "nvim_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
   "emacs": "GNU Emacs 31.2",
-  "neomacs_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-bin/neomacs-base",
-  "neomacs_sha256": "41cad9d9ee2cdf1a",
+  "doomed_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bench-bin/doomed-base",
+  "doomed_sha256": "41cad9d9ee2cdf1a",
   "loadavg": [
    4.1787109375,
    6.64990234375,
@@ -71,7 +71,7 @@
  },
  "scenarios": {
   "scroll_cd": {
-   "neomacs": {
+   "doomed": {
     "status": "NOT MEASURED",
     "why": "no one-key equivalent in this keymap"
    },
@@ -182,7 +182,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 50,
@@ -412,7 +412,7 @@
    }
   },
   "edit_dd": {
-   "neomacs": {
+   "doomed": {
     "status": "NOT MEASURED",
     "why": "no one-key equivalent in this keymap"
    },
@@ -509,7 +509,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 50,
@@ -806,7 +806,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 40,
@@ -1006,7 +1006,7 @@
      "flagged": false
     }
    },
-   "neomacs": {
+   "doomed": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 40,
@@ -1115,7 +1115,7 @@
    }
   },
   "search_n": {
-   "neomacs": {
+   "doomed": {
     "status": "NOT MEASURED",
     "why": "no one-key equivalent in this keymap"
    },
@@ -1221,7 +1221,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 30,
@@ -1530,7 +1530,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -1733,7 +1733,7 @@
      "flagged": true
     }
    },
-   "neomacs": {
+   "doomed": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -1952,7 +1952,7 @@
      "flagged": true
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 100,
@@ -2180,7 +2180,7 @@
      "flagged": false
     }
    },
-   "neomacs": {
+   "doomed": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 100,
@@ -2380,7 +2380,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 1,
@@ -2548,7 +2548,7 @@
      "flagged": false
     }
    },
-   "neomacs": {
+   "doomed": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 1,
@@ -2718,7 +2718,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 1,
@@ -2886,7 +2886,7 @@
      "flagged": false
     }
    },
-   "neomacs": {
+   "doomed": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 1,
@@ -8073,7 +8073,7 @@
      "load1_at_start": 4.0244140625
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -23411,7 +23411,7 @@
      "load1_at_start": 6.57275390625
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -37729,7 +37729,7 @@
      "load1_at_start": 3.36328125
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -45963,7 +45963,7 @@
      "load1_at_start": 2.958984375
     }
    ],
-   "neomacs": [
+   "doomed": [
     {
      "events": [
       {
@@ -53204,7 +53204,7 @@
      "load1_at_start": 3.05908203125
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -79532,7 +79532,7 @@
      "load1_at_start": 3.1337890625
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -119766,7 +119766,7 @@
      "load1_at_start": 5.14404296875
     }
    ],
-   "neomacs": [
+   "doomed": [
     {
      "events": [
       {
@@ -150012,7 +150012,7 @@
      "load1_at_start": 3.626953125
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -170266,7 +170266,7 @@
      "load1_at_start": 3.697265625
     }
    ],
-   "neomacs": [
+   "doomed": [
     {
      "events": [
       {
@@ -180557,7 +180557,7 @@
      "load1_at_start": 3.5107421875
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -180881,7 +180881,7 @@
      "load1_at_start": 3.95947265625
     }
    ],
-   "neomacs": [
+   "doomed": [
     {
      "events": [
       {
@@ -181207,7 +181207,7 @@
      "load1_at_start": 3.4609375
     }
    ],
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -181531,7 +181531,7 @@
      "load1_at_start": 3.78271484375
     }
    ],
-   "neomacs": [
+   "doomed": [
     {
      "events": [
       {

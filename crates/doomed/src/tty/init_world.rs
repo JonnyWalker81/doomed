@@ -4,7 +4,7 @@
 //! file. It is GNU's dumped Emacs taken one step further, to the state the
 //! init file leaves, and restored as a dumped Emacs is: what a process
 //! makes for itself is made again after the restore (init-world.el
-//! `neomacs--init-world-resume`), and the rest of startup, from
+//! `doomed--init-world-resume`), and the rest of startup, from
 //! `after-init-hook` on, runs in the session as it would have.
 //!
 //! The world is keyed by this executable, the Lisp tree, the terminal's
@@ -16,8 +16,8 @@
 //! an option may change what startup does before the init file. A missing
 //! or stale world: the session starts the normal way while a detached
 //! builder, in the launch's environment and in `$HOME`, makes the next
-//! one. `NEOMACS_INIT_WORLD=off` (or `ROMACS_WORLD=off`) turns it off;
-//! `NEOMACS_WORLD_TRACE=1` says on stderr which way a session started.
+//! one. `DOOMED_INIT_WORLD=off` (or `ROMACS_WORLD=off`) turns it off;
+//! `DOOMED_WORLD_TRACE=1` says on stderr which way a session started.
 //!
 //! Not re-established: what init computed from the working directory
 //! (the builder's is `$HOME`), from files it did not read itself (a login
@@ -45,8 +45,8 @@ const VOLATILE: &[&str] = &[
     "PWD", "OLDPWD", "SHLVL", "_", "COLUMNS", "LINES", "TERM_SESSION_ID", "ITERM_SESSION_ID", "WINDOWID",
     "SECURITYSESSIONID", "TMUX_PANE", "KITTY_WINDOW_ID", "KITTY_PID", "WEZTERM_PANE", "ALACRITTY_WINDOW_ID",
     "GHOSTTY_RESOURCES_DIR", "Apple_PubSub_Socket_Render", "__CF_USER_TEXT_ENCODING", "XPC_SERVICE_NAME",
-    "XPC_FLAGS", "ROMACS_WORLD_BUILD", "ROMACS_WORLD_LOCK_FD", "NEOMACS_WORLD_TRACE", "NEOMACS_TTY_STATS",
-    "NEOMACS_LOAD_PROFILE", "NEOMACS_STAGE_TRACE",
+    "XPC_FLAGS", "ROMACS_WORLD_BUILD", "ROMACS_WORLD_LOCK_FD", "DOOMED_WORLD_TRACE", "DOOMED_TTY_STATS",
+    "DOOMED_LOAD_PROFILE", "DOOMED_STAGE_TRACE",
 ];
 
 /// The terminal a session shows on, as the builder and the session see it.
@@ -60,7 +60,7 @@ pub struct Screen {
 /// Whether a session with ARGS may start from the init world.
 pub fn eligible(args: &[String]) -> bool {
     !romacs_vm::world::store::disabled()
-        && std::env::var_os("NEOMACS_INIT_WORLD").is_none_or(|v| v != "off")
+        && std::env::var_os("DOOMED_INIT_WORLD").is_none_or(|v| v != "off")
         && args.iter().all(|arg| !arg.starts_with('-'))
 }
 
@@ -76,7 +76,7 @@ fn world(store: Option<PathBuf>, tty_type: &str, cells: i64) -> Option<World> {
         .map(|(name, value)| format!("env {}={}", name.to_string_lossy(), value.to_string_lossy()))
         .collect();
     env.sort();
-    let mut recipe = vec!["consumer neomacs-init".into(), "launch tty".into(), format!("exe {exe}"),
+    let mut recipe = vec!["consumer doomed-init".into(), "launch tty".into(), format!("exe {exe}"),
                           format!("lisp {}", lisp.display()), format!("load-path {}", serde_json::to_string(&path).unwrap_or_default()),
                           format!("terminal {tty_type} {cells}"), format!("{UNPINNED}{home}")];
     recipe.extend(env);
@@ -145,7 +145,7 @@ fn changed(stale: &serde_json::Value) -> serde_json::Value {
 }
 
 fn tracing() -> bool {
-    std::env::var_os("NEOMACS_WORLD_TRACE").is_some()
+    std::env::var_os("DOOMED_WORLD_TRACE").is_some()
 }
 
 /// `--init-world-refresh COLS ROWS`: start the init world's builder if
@@ -161,7 +161,7 @@ pub fn refresh(store: Option<PathBuf>, cols: u16, rows: u16) {
 pub fn resume_form(args: &[String], screen: &Screen) -> String {
     let args: Vec<String> = args.iter().map(|arg| super::super::lisp_string(arg)).collect();
     let session: Vec<String> = VOLATILE.iter().map(|name| super::super::lisp_string(name)).collect();
-    format!("(condition-case err (neomacs--init-world-resume '({}) {} {} '({}))
+    format!("(condition-case err (doomed--init-world-resume '({}) {} {} '({}))
                (error (funcall command-error-function err \"\" nil)))", args.join(" "), screen.cols, screen.rows, session.join(" "))
 }
 
@@ -179,7 +179,7 @@ pub fn build(store: Option<PathBuf>, cols: u16, rows: u16) -> ! {
             // executable's init worlds): one for another environment or
             // config, say, as each is ~830 MiB.
             if let Err(error) = world.prune_family_keeping(2) {
-                eprintln!("neomacs-init-world: prune failed: {error}");
+                eprintln!("doomed-init-world: prune failed: {error}");
             }
             match built(&world, &screen, caps) {
                 Ok(bytes) => {
@@ -187,13 +187,13 @@ pub fn build(store: Option<PathBuf>, cols: u16, rows: u16) -> ! {
                     0
                 }
                 Err(error) => {
-                    eprintln!("neomacs-init-world: build failed: {error}");
+                    eprintln!("doomed-init-world: build failed: {error}");
                     1
                 }
             }
         }
         _ => {
-            eprintln!("neomacs-init-world: --init-world-build outside a builder");
+            eprintln!("doomed-init-world: --init-world-build outside a builder");
             1
         }
     };
@@ -228,16 +228,16 @@ fn built(world: &World, screen: &Screen, caps: super::render::Caps) -> Result<us
     super::super::environment_load_path(&mut vm)?;
     super::setup(&mut vm, screen.cols, screen.rows, caps)?;
     vm.eval_source(LISP)?;
-    if vm.eval_source("(neomacs--init-world-capture)")?.is_nil() {
+    if vm.eval_source("(doomed--init-world-capture)")?.is_nil() {
         return Err("startup did not reach the end of the init file".into());
     }
-    let state = vm.eval_source("(mapconcat #'identity (neomacs--init-world-state-files) \"\\n\")")?;
+    let state = vm.eval_source("(mapconcat #'identity (doomed--init-world-state-files) \"\\n\")")?;
     let state: Vec<String> = state.as_str().unwrap_or("").lines().filter(|l| !l.is_empty()).map(str::to_owned).collect();
     vm.set_text_terminal(None);
     vm.set_layout_host(None);
     // The recipe keys the environment, but for the names a process sets
     // for itself, which the resume takes from its own; and the state files
-    // sessions rewrite (`neomacs--init-world-state-files') key nothing.
+    // sessions rewrite (`doomed--init-world-state-files') key nothing.
     world.finish_recorded_build(vm, (), |record| {
         let path = record["path"].as_str().unwrap_or("");
         record["kind"] != "env" && !state.iter().any(|s| path == s || (s.ends_with('/') && path.starts_with(s.as_str())))
@@ -246,6 +246,6 @@ fn built(world: &World, screen: &Screen, caps: super::render::Caps) -> Result<us
 
 fn trace(what: &serde_json::Value) {
     if tracing() {
-        eprintln!("neomacs-world: {what}");
+        eprintln!("doomed-world: {what}");
     }
 }

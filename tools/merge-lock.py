@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Union the [[package]] entries of two Cargo.lock files into the first.
 
-Seeds the neomacs lock with upstream romacs's pins; cargo prunes the entries
+Seeds the doomed lock with upstream romacs's pins; cargo prunes the entries
 nothing uses on its next resolve. usage: merge-lock.py Cargo.lock other.lock
 """
 import sys

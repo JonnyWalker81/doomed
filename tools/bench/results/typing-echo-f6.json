@@ -8,12 +8,12 @@
   "nvim_binary": "/nix/store/ip51hqilz7y590iqq1cc4hsin93j3034-neovim-unwrapped-0.12.6/bin/nvim",
   "nvim_wrapper": "/Users/phantom/.nix-profile/bin/nvim",
   "emacs": "GNU Emacs 31.2",
-  "neomacs_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bin/neomacs-f5",
-  "neomacs_sha256": "290578f72cff5606",
+  "doomed_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bin/doomed-f5",
+  "doomed_sha256": "290578f72cff5606",
   "runtime_root": "/private/tmp/claude-501/s/633463594803/scratchpad/rt-f5",
-  "neomacs_b_root": "/private/tmp/claude-501/s/633463594803/scratchpad/rt-f5",
-  "neomacs_b_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bin/neomacs-f6",
-  "neomacs_b_sha256": "11653f1bb74a3bd9",
+  "doomed_b_root": "/private/tmp/claude-501/s/633463594803/scratchpad/rt-f5",
+  "doomed_b_binary": "/private/tmp/claude-501/s/633463594803/scratchpad/bin/doomed-f6",
+  "doomed_b_sha256": "11653f1bb74a3bd9",
   "loadavg": [
    8.56396484375,
    6.3349609375,
@@ -75,7 +75,7 @@
  },
  "scenarios": {
   "keystroke": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -226,7 +226,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom-b": {
+   "doomed-doom-b": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -379,7 +379,7 @@
    }
   },
   "keystroke_mid": {
-   "neomacs-doom": {
+   "doomed-doom": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -530,7 +530,7 @@
      "flagged": false
     }
    },
-   "neomacs-doom-b": {
+   "doomed-doom-b": {
     "status": "OK",
     "n_runs": 5,
     "events_per_run": 200,
@@ -685,7 +685,7 @@
  },
  "raw": {
   "keystroke": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -18847,7 +18847,7 @@
      "load1_at_start": 4.79541015625
     }
    ],
-   "neomacs-doom-b": [
+   "doomed-doom-b": [
     {
      "events": [
       {
@@ -37011,7 +37011,7 @@
    ]
   },
   "keystroke_mid": {
-   "neomacs-doom": [
+   "doomed-doom": [
     {
      "events": [
       {
@@ -55173,7 +55173,7 @@
      "load1_at_start": 3.9892578125
     }
    ],
-   "neomacs-doom-b": [
+   "doomed-doom-b": [
     {
      "events": [
       {

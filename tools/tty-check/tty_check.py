@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Drive the real neomacs binary through a pty and check what it shows.
+"""Drive the real doomed binary through a pty and check what it shows.
 
-Each check starts `neomacs` in a fresh pty, types keys, and reads the
+Each check starts `doomed` in a fresh pty, types keys, and reads the
 screen back from the bytes it wrote with a small VT model (enough for
-what neomacs and GNU's terminfo output write: cursor motion, SGR, erase,
+what doomed and GNU's terminfo output write: cursor motion, SGR, erase,
 the alternate screen, autowrap, scroll regions, line and character
 insertion and deletion). A failing
 check prints the screen it saw.
@@ -26,7 +26,7 @@ import time
 import unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-WORLD_VARIABLES = ("ROMACS_WORLD", "NEOMACS_INIT_WORLD", "NEOMACS_WORLD_STORE", "NEOMACS_WORLD_TRACE", "ROMACS_RUNTIME_ROOT")
+WORLD_VARIABLES = ("ROMACS_WORLD", "DOOMED_INIT_WORLD", "DOOMED_WORLD_STORE", "DOOMED_WORLD_TRACE", "ROMACS_RUNTIME_ROOT")
 SCRATCH = os.environ.get("TTY_CHECK_DIR", "/private/tmp/claude-501/s/633463594803/scratchpad/tty-check")
 
 
@@ -259,7 +259,7 @@ class Screen:
 
 # A terminal's answers to the queries term/xterm.el sends at startup
 # (`xterm--query'), as an xterm 390 with a dark background gives them.  A
-# terminal that answers none costs GNU's and neomacs's startup 2 s a query.
+# terminal that answers none costs GNU's and doomed's startup 2 s a query.
 REPLIES = [
     (b"\x1b[>0c", b"\x1b[>41;390;0c"),               # DA2: xterm, version 390
     (b"\x1b[c", b"\x1b[?62;22;52c"),                 # DA1: VT220, ANSI colour, OSC 52
@@ -283,9 +283,9 @@ class Session:
             "COLORTERM": "truecolor",
             "LANG": "en_US.UTF-8",
             "TMPDIR": os.path.join(SCRATCH, "tmp"),
-            "NEOMACS_TTY_STATS": "1",
+            "DOOMED_TTY_STATS": "1",
         }
-        # The caller's choice of world image (crates/neomacs/src/world.rs)
+        # The caller's choice of world image (crates/doomed/src/world.rs)
         # and runtime tree; without them the default store is under HOME.
         environment.update({k: v for k, v in os.environ.items() if k in WORLD_VARIABLES})
         environment.update(env or {})
@@ -473,7 +473,7 @@ def check_open_type_save_quit(binary, timings):
         if s.screen.alt is not None:
             raise Failed("the alternate screen was left on")
         tail = bytes(s.raw[-400:])
-        m = re.search(rb"neomacs-stats ([^\r\n]*)", bytes(s.raw))
+        m = re.search(rb"doomed-stats ([^\r\n]*)", bytes(s.raw))
         if m:
             timings["stats"] = m.group(1).decode()
     finally:
@@ -617,7 +617,7 @@ CHECKS = {
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--binary", default=os.path.join(ROOT, "target", "release", "neomacs"))
+    parser.add_argument("--binary", default=os.path.join(ROOT, "target", "release", "doomed"))
     parser.add_argument("--only", nargs="*")
     parser.add_argument("--planted-failure", action="store_true")
     args = parser.parse_args()

@@ -1,7 +1,7 @@
 ;;; daily.el --- the user's daily packages, loaded and asked to work  -*- lexical-binding: t -*-
 ;; Stage d of harness.el, after Doom and the user config have loaded.  Each
 ;; check writes "NAME<TAB>VALUE" to DOOM_HARNESS_RESULTS; doom-batch.py diffs
-;; the file between neomacs and GNU Emacs.
+;; the file between doomed and GNU Emacs.
 
 (defun daily--result (name value)
   (let ((coding-system-for-write 'utf-8-unix))

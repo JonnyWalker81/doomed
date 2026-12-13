@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Per-key paint budget of neomacs-doom: what one key costs in each part of a paint.
+"""Per-key paint budget of doomed-doom: what one key costs in each part of a paint.
 
-    python3 -I tools/bench/budget.py --keys j --n 100 [--file src] [--line 10000] [--editor neomacs-doom]
+    python3 -I tools/bench/budget.py --keys j --n 100 [--file src] [--line 10000] [--editor doomed-doom]
 
 Runs the session twice, the same up to the keys: once with N keys, once with none, and
-prints the difference of the session's NEOMACS_TTY_STATS counters divided by N, so startup
+prints the difference of the session's DOOMED_TTY_STATS counters divided by N, so startup
 and the harness's own keys cancel out. Uses bench.py's adapters (sandboxed HOME, reaping).
 Timings come from the binary's own clocks; a reportable latency is bench.py's.
 """
@@ -27,7 +27,7 @@ def session_stats(ad, ctx, file, line, keys):
     sess.close()
     text = sess.stats_text.decode(errors="replace")
     out = {}
-    for tag in ("neomacs-stats", "neomacs-phases"):
+    for tag in ("doomed-stats", "doomed-phases"):
         m = re.search(tag + r" ([^\r\n]*)", text)
         if m:
             out.update({k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())})
@@ -36,7 +36,7 @@ def session_stats(ad, ctx, file, line, keys):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--editor", default="neomacs-doom")
+    ap.add_argument("--editor", default="doomed-doom")
     ap.add_argument("--file", default="src")
     ap.add_argument("--keys", default="j")
     ap.add_argument("--n", type=int, default=100)
