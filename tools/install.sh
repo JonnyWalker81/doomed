@@ -4,7 +4,7 @@
 # usage: tools/install.sh [PREFIX]     (default ~/.local)
 # Rerun after each rebuild.  The Lisp tree stays in this checkout.
 set -euo pipefail
-repo="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 prefix="${1:-$HOME/.local}"
 libexec="$prefix/share/doomed/bin"
 cargo build --release -p doomed --manifest-path "$repo/Cargo.toml"
