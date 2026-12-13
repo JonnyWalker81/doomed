@@ -19,12 +19,7 @@ use std::time::{Duration, Instant};
 
 /// How long a lone ESC waits for the rest of an escape sequence.
 const ESCAPE_WAIT: Duration = Duration::from_millis(25);
-/// How long the keys typed after a lone ESC stay back once the ESC is
-/// handed over.  They arrived later than `ESCAPE_WAIT' after it, and Lisp
-/// that asks whether a key follows the ESC at once (evil's `evil-esc',
-/// `sit-for' of `evil-esc-delay', 0.01 s) must not find them there just
-/// because the evaluator was busy when they came.
-const ESCAPE_HOLD: Duration = Duration::from_millis(30);
+
 
 pub type Engine = Rc<RefCell<LayoutEngine>>;
 
@@ -138,11 +133,8 @@ pub struct Terminal {
     keyboard: Keyboard,
     /// When the bytes the parser still holds arrived.
     partial_at: Option<Instant>,
-    /// Keys typed after a lone ESC that is still in `queue' or just left
-    /// it: a run for each such ESC, each ending with the next one.
-    held: VecDeque<Vec<HostEvent>>,
-    /// When the ESC the first held run follows was handed over.
-    escape_handed: Option<Instant>,
+    /// Whether the key handed over last was the escape key.
+    escape_last: bool,
     wake: RawFd,
     processes: Vec<(RawFd, i16)>,
     screen: Screen,
@@ -155,7 +147,7 @@ pub struct Terminal {
 
 impl Terminal {
     pub fn new(engine: Engine, wake: RawFd, caps: Caps, size: (u16, u16), stats: Rc<RefCell<Stats>>) -> Self {
-        Terminal { engine, parser: Parser::default(), queue: VecDeque::new(), keyboard: Keyboard::start(), partial_at: None, held: VecDeque::new(), escape_handed: None, wake, processes: vec![], screen: Screen::default(),
+        Terminal { engine, parser: Parser::default(), queue: VecDeque::new(), keyboard: Keyboard::start(), partial_at: None, escape_last: false, wake, processes: vec![], screen: Screen::default(),
                    styles: Styles::default(), caps, size, presentation: 0, stats }
     }
 
@@ -208,15 +200,10 @@ impl Terminal {
     /// command ran is two keys, not Meta-:.
     fn read_terminal(&mut self) {
         let mut inputs = vec![];
-        // Where a lone ESC ends, with keys typed after it: `inputs' indexes.
-        let mut splits = vec![];
         loop {
             for (at, bytes) in self.keyboard.take() {
                 if self.parser.has_partial() && self.partial_at.is_some_and(|began| at.duration_since(began) > ESCAPE_WAIT) {
-                    self.parser.flush(&mut inputs);
-                    if matches!(inputs.last(), Some(Input::Key(CommandEvent::Character(27)))) {
-                        splits.push(inputs.len());
-                    }
+                    self.flush_partial(&mut inputs);
                 }
                 self.parser.feed(&bytes, &mut inputs);
                 self.partial_at = self.parser.has_partial().then_some(at);
@@ -227,57 +214,41 @@ impl Terminal {
             let mut more = [libc::pollfd { fd: self.keyboard.ready, events: libc::POLLIN, revents: 0 }];
             let ready = !left.is_zero() && unsafe { libc::poll(more.as_mut_ptr(), 1, left.as_millis().max(1) as i32) } > 0;
             if !ready && !self.keyboard.pending() {
-                self.parser.flush(&mut inputs);
+                self.flush_partial(&mut inputs);
                 self.partial_at = None;
                 break;
             }
         }
-        for (index, input) in inputs.into_iter().enumerate() {
-            if splits.contains(&index) {
-                self.held.push_back(vec![]);
-            }
+        for input in inputs {
             self.queue_input(input);
         }
     }
 
-    /// Move the first held run to the queue once its ESC has been handed
-    /// over for `ESCAPE_HOLD'.  How much longer it stays back, if it does.
-    fn release_held(&mut self) -> Option<Duration> {
-        if self.held.is_empty() {
-            return None;
+    /// Take the parser's pending bytes as typed. An ESC that stood alone is
+    /// the `escape' key, as a window system's is, and not the character:
+    /// Lisp that reads character 27 takes it for a prefix whenever another
+    /// key is already waiting (evil's `evil-esc', `sit-for' of 0.01 s),
+    /// which keys typed while the evaluator was busy always are.
+    /// `function-key-map' turns `escape' back into ESC where nothing binds it.
+    fn flush_partial(&mut self, inputs: &mut Vec<Input>) {
+        let before = inputs.len();
+        self.parser.flush(inputs);
+        if inputs.len() == before + 1 && matches!(inputs[before], Input::Key(CommandEvent::Character(27))) {
+            inputs[before] = Input::Key(CommandEvent::Named("escape".into()));
         }
-        if !self.queue.is_empty() {
-            return Some(ESCAPE_HOLD);
-        }
-        let waited = self.escape_handed.map_or(ESCAPE_HOLD, |at| at.elapsed());
-        if waited < ESCAPE_HOLD {
-            return Some(ESCAPE_HOLD - waited);
-        }
-        self.escape_handed = None;
-        let run = self.held.pop_front().unwrap_or_default();
-        self.queue.extend(run);
-        if self.queue.is_empty() { self.release_held() } else { None }
     }
 
     fn queue_input(&mut self, input: Input) {
-        let mut events = vec![];
-        self.input_events(input, &mut events);
-        match self.held.back_mut() {
-            Some(run) => run.extend(events),
-            None => self.queue.extend(events),
-        }
-    }
-
-    fn input_events(&mut self, input: Input, queue: &mut Vec<HostEvent>) {
+        let queue = &mut self.queue;
         match input {
-            Input::Key(event) => queue.push(HostEvent::Key(event)),
-            Input::Focus(focused) => queue.push(HostEvent::Focus(focused)),
+            Input::Key(event) => queue.push_back(HostEvent::Key(event)),
+            Input::Focus(focused) => queue.push_back(HostEvent::Focus(focused)),
             // Pasted text as typed, its newlines RET, as a terminal
             // without bracketed paste sends it.
             Input::Paste(text) => {
                 for ch in text.chars() {
                     let code = if ch == '\n' { 13 } else { i64::from(u32::from(ch)) };
-                    queue.push(HostEvent::Key(CommandEvent::Character(code)));
+                    queue.push_back(HostEvent::Key(CommandEvent::Character(code)));
                 }
             }
         }
@@ -332,7 +303,8 @@ impl Terminal {
 impl Terminal {
     /// EVENT as handed to the VM, a key's time noted.
     fn handed(&mut self, event: HostEvent) -> HostEvent {
-        if matches!(event, HostEvent::Key(_)) {
+        if let HostEvent::Key(key) = &event {
+            self.escape_last = matches!(key, CommandEvent::Named(name) if name == "escape");
             let mut stats = self.stats.borrow_mut();
             stats.keys += 1;
             stats.key_at = Some(Instant::now());
@@ -345,7 +317,6 @@ impl HostInput for Terminal {
     fn input_pending(&mut self) -> bool {
         if self.queue.is_empty() {
             self.take_ready();
-            self.release_held();
         }
         !self.queue.is_empty()
     }
@@ -357,12 +328,6 @@ impl HostInput for Terminal {
             self.queue.remove(i);
             return true;
         }
-        for run in &mut self.held {
-            if let Some(i) = run.iter().position(|event| *event == quit) {
-                run.remove(i);
-                return true;
-            }
-        }
         false
     }
 
@@ -373,24 +338,12 @@ impl HostInput for Terminal {
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<HostEvent, String> {
         let deadline = timeout.map(|t| Instant::now() + t);
         loop {
-            let hold = self.release_held();
             if let Some(event) = self.queue.pop_front() {
-                if self.queue.is_empty() && !self.held.is_empty() {
-                    self.escape_handed = Some(Instant::now());
-                }
                 return Ok(self.handed(event));
             }
             let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-            // Held keys come due before the caller's deadline may.
-            let left = match (left, hold) {
-                (Some(left), Some(hold)) => Some(left.min(hold)),
-                (left, hold) => left.or(hold),
-            };
             if self.poll(left, true) {
                 return Ok(HostEvent::Process);
-            }
-            if hold.is_some() && !deadline.is_some_and(|d| Instant::now() >= d) {
-                continue;
             }
             if let Some(event) = self.queue.pop_front() {
                 return Ok(self.handed(event));
@@ -407,9 +360,13 @@ impl HostInput for Terminal {
     }
 
     fn discard_input(&mut self) {
-        // Held keys stay: they were typed after the ESC whose command is
-        // discarding (Doom's ESC ends in `keyboard-quit'), and count as
-        // not yet arrived.
+        // A quit raised by the escape key's own command (Doom's ESC ends in
+        // `keyboard-quit') discards nothing: what waits was typed after
+        // that ESC, not ahead of a quit.  GNU, not busy, has handled the
+        // ESC before the next key comes.
+        if self.escape_last {
+            return;
+        }
         self.queue.retain(|event| !matches!(event, HostEvent::Key(_)));
     }
 

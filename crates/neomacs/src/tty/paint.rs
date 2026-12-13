@@ -50,12 +50,26 @@ impl Painter<'_, '_> {
         if ox != 0 || oy != 0 || frame.border_width > 0.0 {
             let (w, h) = (cells(frame.width), cells(frame.height));
             let border = cells(frame.border_width);
-            if border > 0 {
-                let edge = self.styles.intern(Style::plain(self.foreground, rgb(frame.border_color)));
-                self.grid.fill(ox, oy, w, h, edge);
-            }
             let inside = self.styles.intern(Style::plain(self.foreground, rgb(frame.background)));
-            self.grid.fill(ox + border, oy + border, w - 2 * border, h - 2 * border, inside);
+            self.grid.fill(ox, oy, w, h, inside);
+            // The border a window system draws a pixel wide is a line here,
+            // in the border's colour on the frame's own background: a cell
+            // filled with that colour is a slab around a popup.
+            if border > 0 && w >= 2 && h >= 2 {
+                let edge = self.styles.intern(Style::plain(rgb(frame.border_color), rgb(frame.background)));
+                let (right, bottom) = (ox + w - 1, oy + h - 1);
+                for x in ox + 1..right {
+                    self.grid.put(x, oy, '─', 1, edge, None);
+                    self.grid.put(x, bottom, '─', 1, edge, None);
+                }
+                for y in oy + 1..bottom {
+                    self.grid.put(ox, y, '│', 1, edge, None);
+                    self.grid.put(right, y, '│', 1, edge, None);
+                }
+                for (x, y, corner) in [(ox, oy, '╭'), (right, oy, '╮'), (ox, bottom, '╰'), (right, bottom, '╯')] {
+                    self.grid.put(x, y, corner, 1, edge, None);
+                }
+            }
         }
         // Fills first, then characters over them, as a renderer draws
         // backgrounds under text: a row's stretch may come after its text.

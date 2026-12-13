@@ -284,6 +284,9 @@ fn modify_other(code: u32, mods: Mods) -> Option<Input> {
 /// codepoint or one of its function key codes.
 fn kitty(code: u32, mods: Mods) -> Option<Input> {
     let name = match code {
+        // The escape key, reported as itself: never the ESC character,
+        // which Lisp takes for a Meta prefix when a key already follows.
+        27 if mods == Mods::default() => "escape",
         27 => return modified(27, Mods { ctrl: false, ..mods }, mods.ctrl),
         13 => return modified(13, mods, false),
         9 => return if mods.shift { named(Mods { shift: false, ..mods }, "backtab") } else { modified(9, mods, false) },
@@ -392,7 +395,7 @@ mod tests {
     #[test]
     fn kitty_keys() {
         assert_eq!(parse_all(b"\x1b[27u\x1b[97;5u\x1b[97;3u\x1b[59;5u\x1b[105;5u\x1b[97;6u"),
-                   vec![ch(27), ch(1), ch(META | 97), ch(CTRL | 59), ch(9), ch(SHIFT | 1)]);
+                   vec![sym("escape"), ch(1), ch(META | 97), ch(CTRL | 59), ch(9), ch(SHIFT | 1)]);
     }
 
     #[test]

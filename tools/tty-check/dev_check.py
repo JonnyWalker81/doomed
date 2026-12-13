@@ -1538,6 +1538,16 @@ def keys_esc_then_ex(d, root):
     path = os.path.join(root, "edit.txt")
     fresh_edit(d, root)
     d.lisp("(progn (define-key evil-normal-state-map \"Q\" (lambda () (interactive) (let ((i 0)) (while (< i 40000000) (setq i (1+ i)))))) t)")
+    if d.emacs == "neomacs":
+        # A terminal with the kitty keyboard protocol reports the escape
+        # key as `CSI 27 u': the escape key however soon a key follows.
+        d.keys("\x1b")
+        d.s.settle(quiet=0.5, timeout=5)
+        before = read(path)
+        d.keys("i", "x")
+        d.s.send("\x1b[27u:w\r")
+        if not d.s.wait_for(lambda sc: read(path) != before or "Eval:" in sc.lines()[-1] or "Debugger" in sc.text(), 10) or read(path) == before:
+            raise Failed(f"`CSI 27 u' :w RET in one write did not save\n{d.s.screen.dump()}")
     for slow in ((False, True) if d.emacs == "neomacs" else (False,)):
         for gap in (0.15, 0.06, 0.04):
             d.keys("\x1b")
