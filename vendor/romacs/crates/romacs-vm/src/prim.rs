@@ -2343,6 +2343,12 @@ pub(crate) fn window_text_shows_glyphs(vm: &mut Vm, window: Value, from: usize, 
     Leaf::new(vm).window_text_shows_glyphs(window, from, to)
 }
 
+/// The columns PREFIX, a `wrap-prefix' or `line-prefix' value, takes
+/// (`Leaf::prefix_columns`).
+pub(crate) fn prefix_columns(vm: &mut Vm, prefix: Value) -> std::result::Result<usize, Fault> {
+    Leaf::new(vm).prefix_columns(prefix)
+}
+
 /// The line numbers WINDOW shows from position FIRST (`Leaf::window_line_numbers`).
 pub(crate) fn window_line_numbers(vm: &mut Vm, window: Value, first: i64) -> std::result::Result<Option<LineLabels>, Fault> {
     Leaf::new(vm).window_line_numbers(window, first)

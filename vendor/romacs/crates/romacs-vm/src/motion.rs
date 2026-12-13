@@ -135,12 +135,17 @@ impl Vm {
         Ok(to)
     }
 
+    /// The byte GOAL_X is at in the row of WINDOW starting at FROM. A row
+    /// that continues a line is published from the line's start, so that
+    /// the layout counts its wrap prefix.
     fn shown_row_goal(&mut self, window: Value, buffer: Value, from: usize, goal_x: f32) -> Result<Option<usize>> {
         let zv = self.shown_text(buffer)?.accessible().end.0;
         let to = self.shown_text(buffer)?.newline_after(from, zv).map_or(zv, |nl| nl + 1);
         let to = self.visible_line_end(window, buffer, to, zv)?;
-        let shown = self.window_text_kept(window, 0, Some(from..to), true, None)?;
-        let Some(Reply::PositionAt(byte)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start: 0, goal: Goal::Text(goal_x) })? else { return Ok(None) };
+        let line = self.visible_line_start(window, buffer, from)?.min(from);
+        let shown = self.window_text_kept(window, 0, Some(line..to), true, None)?;
+        let row_start = shown.display_byte(from);
+        let Some(Reply::PositionAt(byte)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start, goal: Goal::Text(goal_x) })? else { return Ok(None) };
         Ok(Some(shown.buffer_byte(byte)))
     }
 

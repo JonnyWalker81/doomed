@@ -40,6 +40,8 @@ pub(crate) struct ShownText {
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) wrap_flips: Vec<u32>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
+    /// `WindowSnapshot::wrap_prefixes'.
+    pub(crate) wrap_prefixes: Vec<(usize, u16)>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
     /// (`shown_rows::Walk::published`).
     pub(super) marks: Option<shown_rows::Published>,

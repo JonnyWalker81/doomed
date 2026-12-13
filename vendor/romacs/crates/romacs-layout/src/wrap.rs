@@ -69,11 +69,14 @@ pub(crate) struct Ahead {
     next: Option<usize>,
     done: bool,
     box_open: bool,
+    /// The break it found is a wrap point, not a glyph that did not fit:
+    /// GNU shows no continuation glyph on such a row.
+    at_wrap_point: bool,
 }
 
 impl Ahead {
     /// At a line's start.
-    pub(crate) const START: Ahead = Ahead { row: 0, continued: 0.0, next: None, done: false, box_open: false };
+    pub(crate) const START: Ahead = Ahead { row: 0, continued: 0.0, next: None, done: false, box_open: false, at_wrap_point: false };
 
     /// This state in a line whose bytes from the row's start on moved as
     /// SHIFT says. Only word wrap moves the look-ahead off its start; a
@@ -312,13 +315,27 @@ impl Walk<'_> {
     }
 
     /// The gutter of a row of the line that starts at BYTE: the line's,
-    /// or a label's inside it at or before BYTE.
+    /// or a label's inside it at or before BYTE; then, for a row that
+    /// continues a line, its `wrap-prefix'.
     pub(crate) fn x0_at(&self, byte: usize) -> f32 {
         let labels = &self.line.labels;
-        if labels.is_empty() { return self.context.x0; }
-        match labels.partition_point(|label| label.0 <= byte).checked_sub(1) {
-            Some(at) => f32::from(labels[at].1) * self.context.number_cell,
-            None => self.context.x0,
+        let gutter = if labels.is_empty() { self.context.x0 } else {
+            match labels.partition_point(|label| label.0 <= byte).checked_sub(1) {
+                Some(at) => f32::from(labels[at].1) * self.context.number_cell,
+                None => self.context.x0,
+            }
+        };
+        gutter + self.wrap_indent(byte)
+    }
+
+    /// The width of the `wrap-prefix' a row starting at BYTE shows: none
+    /// for a row that starts a buffer line.
+    fn wrap_indent(&self, byte: usize) -> f32 {
+        let wraps = &self.line.wraps;
+        if byte == 0 || wraps.is_empty() { return 0.0; }
+        match wraps.partition_point(|wrap| wrap.0 <= byte).checked_sub(1).map(|at| wraps[at]) {
+            Some((start, columns)) if start < byte => f32::from(columns) * self.line.faces[0].metrics.2,
+            _ => 0.0,
         }
     }
 
@@ -451,6 +468,7 @@ impl Walk<'_> {
             if hpos > 0 && x + advance > context.last_x && !matches!(shown, Shown::Inside) {
                 let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { context.last_x } else { x }, before));
                 ahead.box_open = open;
+                ahead.at_wrap_point = wrap_at.is_some();
                 (ahead.row, ahead.continued) = (at, ahead.continued + x);
                 return Some(at);
             }
@@ -577,7 +595,7 @@ impl Walk<'_> {
                            else { !truncate && s.hpos > 0 && s.x + advance_px > last_x && !matches!(shown, Shown::Inside) };
             if breaking {
                 if drawing {
-                    if context.glyphs_mark && below(default.1) && let Some(ops) = ask.ops.as_deref_mut() { ops.push(self.glyph(context.special, s.x)); }
+                    if context.glyphs_mark && !(word && s.ahead.at_wrap_point) && below(default.1) && let Some(ops) = ask.ops.as_deref_mut() { ops.push(self.glyph(context.special, s.x)); }
                     // The character starts the next row, from the state
                     // before it.
                     end = byte;

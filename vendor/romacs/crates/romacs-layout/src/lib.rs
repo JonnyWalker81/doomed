@@ -52,7 +52,7 @@ pub fn frame_metrics(face: &Face) -> Result<(u32, u32), String> {
 
 /// An empty window in FACE alone: what the frame's character cell is.
 fn metrics_snapshot(face: &Face) -> WindowSnapshot {
-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
         id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, buffer_version: 0,
         text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
         mode_line_face: romacs_layout_input::FaceHandle(0), header_line: None, header_line_face: romacs_layout_input::FaceHandle(0),

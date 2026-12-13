@@ -1,7 +1,7 @@
 use romacs_display_protocol::{Color, FrameGlyph};
 use romacs_layout_input::{Face, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
 fn scene() -> WindowSnapshot {
-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
         id: 1,
         width: 400,
         height: 300,

@@ -49,7 +49,7 @@ fn frame_layout_consumes_real_vm_window_tree() {
 #[test]
 fn invalid_window_placement_is_rejected_not_drawn() {
     fn snap(id: u64, w: u32, h: u32, face: &romacs_layout_input::Face) -> romacs_layout_input::WindowSnapshot {
-        romacs_layout_input::WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+        romacs_layout_input::WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
             id, width: w, height: h, start_byte: 0, point_byte: 0, buffer_version: 0,
             text: romacs_layout_input::TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] },
             mode_line: None, mode_line_face: romacs_layout_input::FaceHandle(0), header_line: None, header_line_face: romacs_layout_input::FaceHandle(0),

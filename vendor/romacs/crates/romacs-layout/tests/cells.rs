@@ -15,7 +15,7 @@ impl Columns for Rule {
 /// TEXT in a window ten cells wide, its rows' starts.
 fn rows(engine: &mut romacs_layout::LayoutEngine, text: &str, rule: &Rule) -> Vec<(usize, f32, f32)> {
     let face = Face { decor: Decor::default(), foreground: [255; 3], background: [0; 3], family: "no such family".into(), pixel_size: 16.0, weight: 400, italic: false, width: 5 };
-    let snapshot = WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+    let snapshot = WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
         id: 1, width: 10, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1,
         text: TextSlice { extends: vec![], utf8: text.into(), face_runs: vec![], raw: vec![] },
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),

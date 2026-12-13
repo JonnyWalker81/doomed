@@ -40,6 +40,10 @@ pub(crate) struct LineText {
     /// how many glyphs its label has. A row from there on starts after a
     /// gutter that wide.
     pub(crate) labels: Box<[(usize, u16)]>,
+    /// The columns of `wrap-prefix' a row continuing it starts after,
+    /// from each byte on (the first at 0): `WindowSnapshot::wrap_prefixes'
+    /// inside it. Empty where none applies.
+    pub(crate) wraps: Box<[(usize, u16)]>,
     /// The face its last row paints past its text in.
     pub(crate) extend: Option<u16>,
     /// The face of the newline that ends it; none for the line the text
@@ -124,6 +128,7 @@ pub(crate) struct LineView {
     pub(crate) images: Vec<InlineImage>,
     pub(crate) flips: Vec<usize>,
     pub(crate) labels: Vec<(usize, u16)>,
+    pub(crate) wraps: Vec<(usize, u16)>,
     pub(crate) extend: Option<u16>,
     pub(crate) newline: Option<u16>,
 }
@@ -144,6 +149,7 @@ pub(crate) struct ViewSpan<'a> {
     pub(crate) end: usize,
     pub(crate) has_newline: bool,
     pub(crate) line_numbers: Option<&'a LineNumbers>,
+    pub(crate) wrap_prefixes: &'a [(usize, u16)],
 }
 
 impl LineView {
@@ -154,6 +160,7 @@ impl LineView {
         self.raw.clear();
         self.flips.clear();
         self.labels.clear();
+        self.wraps.clear();
         self.runs.clear();
         self.faces.clear();
         for &index in &self.indexes { self.slot_of[index as usize] = 0; }
@@ -192,7 +199,7 @@ impl LineView {
         table: &mut Table,
         kept: &mut crate::window::Kept<'_, '_>,
     ) -> Result<Cow<'a, str>, String> {
-        let ViewSpan { start, end, has_newline, line_numbers } = span;
+        let ViewSpan { start, end, has_newline, line_numbers, wrap_prefixes } = span;
         self.reset(start, end, has_newline, table, kept.faces, kept.fonts)?;
         slices.clear();
         text_view.slices(start..end, slices);
@@ -217,7 +224,20 @@ impl LineView {
                 self.labels.push((label.0 - start, u16::try_from(label.1.len()).unwrap_or(u16::MAX)));
             }
         }
+        self.read_wraps(wrap_prefixes);
         Ok(text)
+    }
+
+    /// The wrap prefixes of PREFIXES (`WindowSnapshot::wrap_prefixes`)
+    /// that govern this line's bytes: the one at its start, then those
+    /// inside it.
+    pub(crate) fn read_wraps(&mut self, prefixes: &[(usize, u16)]) {
+        if prefixes.is_empty() { return; }
+        let first = prefixes.partition_point(|prefix| prefix.0 <= self.start);
+        if let Some(&(_, columns)) = first.checked_sub(1).map(|at| &prefixes[at]) && columns > 0 { self.wraps.push((0, columns)); }
+        for &(byte, columns) in prefixes[first..].iter().take_while(|prefix| prefix.0 <= self.end) {
+            self.wraps.push((byte - self.start, columns));
+        }
     }
 
     /// The slot table index INDEX has in this line, given one if new.
@@ -243,6 +263,7 @@ impl LineView {
         for byte in self.raw.iter().chain(&self.flips) { hasher.write_usize(*byte); }
         for stretch in &self.stretches { hasher.write_usize(stretch.byte); }
         self.labels.hash(&mut hasher);
+        self.wraps.hash(&mut hasher);
         for image in &self.images { hasher.write_usize(image.byte); }
         hasher.finish()
     }
@@ -251,14 +272,14 @@ impl LineView {
     pub(crate) fn is(&self, text: &str, line: &LineText) -> bool {
         *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
             && line.faces.len() == self.faces.len() && line.faces.iter().zip(&self.faces).all(|(a, b)| Rc::ptr_eq(a, b))
-            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels
+            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels && *line.wraps == *self.wraps
     }
 
     /// This line, owned, its characters TEXT.
     pub(crate) fn own(&self, text: &str) -> LineText {
         let mut line = LineText {
             text: text.into(), runs: self.runs.as_slice().into(), faces: self.faces.as_slice().into(), raw: self.raw.as_slice().into(),
-            stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(),
+            stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(), wraps: self.wraps.as_slice().into(),
             extend: self.extend, newline: self.newline, shows: Box::default(), simple: true, boxed: self.faces.iter().any(|face| face.boxed().is_some()),
             ghostly: false,
         };
@@ -424,6 +445,7 @@ impl<'a> Lines<'a> {
                 self.label += 1;
             }
         }
+        view.read_wraps(&snapshot.wrap_prefixes);
         while let Some(run) = text.face_runs.get(self.run).filter(|run| run.bytes.start < reach) {
             view.push_run(run, reach, newline.is_some(), table, faces, fonts)?;
             if run.bytes.end > reach { break; }

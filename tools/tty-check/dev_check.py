@@ -139,8 +139,15 @@ class Dev(dc.Doom):
             super().__init__(emacs, files, env, ready=lambda sc: name in dc.mode_rows(sc), **kw)
             # Doom's idle loader drops a package when a key arrives while it
             # loads (site-start.el): no key until it is through.
-            began = time.monotonic()
+            began, nudged = time.monotonic(), False
             while not os.path.exists(loaded):
+                # A key the start-up's own queries sent while the loader was
+                # at a package dropped that package for good (in GNU too):
+                # load what is left as the loader would have.
+                if not nudged and time.monotonic() - began > 60:
+                    print("idle loader: a package was dropped, loading the rest", flush=True)
+                    self.lisp("(progn (mapc (lambda (p) (require p nil t)) (cdr doom-incremental-packages)) t)", timeout=120)
+                    nudged = True
                 if time.monotonic() - began > 240:
                     raise Failed(f"Doom's idle loader never finished\n{self.s.screen.dump()}")
                 self.s.pump_quietly(0.25)
@@ -1167,6 +1174,41 @@ def org_indent(d, root):
         raise Failed("the indentation is in the buffer's text")
 
 
+def org_wrap(d, root):
+    """A paragraph longer than the window, under an indented heading, wraps at
+    words with its continuation rows indented as its first (org-indent-mode's
+    `wrap-prefix'), no continuation glyph, and the cursor on the word point is at."""
+    path = os.path.join(root, "wrap.org")
+    words = [f"word{i:02d}" for i in range(60)]
+    write(path, "* Top\n** Second\n" + " ".join(words) + "\n")
+    d.visit(path)
+    d.expect(lambda sc: any("word00" in line for line in sc.lines()), "the org file is not shown")
+    lines = d.s.screen.lines()
+    first = next(i for i, line in enumerate(lines) if "word00" in line)
+    rows = [line.rstrip() for line in lines[first:] if "word" in line][:3]
+    if len(rows) < 2:
+        raise Failed(f"the paragraph does not wrap\n{d.s.screen.dump()}")
+    indent = rows[0].index("word00")
+    for row in rows[1:]:
+        if row.index("word") != indent:
+            raise Failed(f"a continuation row does not start under the first: {rows}\n{d.s.screen.dump()}")
+    if any(row.endswith("\\") for row in rows):
+        raise Failed(f"a row broken at a space shows the continuation glyph: {rows}")
+    target = rows[1].split()[1]
+    d.keys("\x1b", "gg", f"/{target}\r")
+    d.s.pump(0.5)
+    y, x = d.s.screen.row, d.s.screen.col
+    line = d.s.screen.lines()[y]
+    if line[x:x + len(target)] != target:
+        raise Failed(f"the cursor is not on {target}: row {y} column {x}: {line!r}")
+    # Screen-line motion goes up one row. (GNU counts the goal column from
+    # the row's visual start, prefix included, so not straight up.)
+    d.keys("gk")
+    d.s.pump(0.5)
+    if d.s.screen.row != y - 1:
+        raise Failed(f"gk from row {y} column {x} went to row {d.s.screen.row} column {d.s.screen.col}")
+
+
 def org_ctrl_return(d, root):
     """C-RET adds an item of the same kind below, from normal and insert state.
     The key is sent as a terminal with the kitty keyboard protocol reports
@@ -1651,7 +1693,7 @@ SESSIONS = {
     "org": (org_home, "README.txt", [
         ("capture", org_capture), ("agenda", org_agenda), ("todo", org_todo), ("schedule", org_schedule),
         ("refile", org_refile), ("links", org_links), ("src", org_src), ("table", org_table),
-        ("indent", org_indent), ("ctrl-return", org_ctrl_return), ("export", org_export), ("roam", org_roam)]),
+        ("indent", org_indent), ("wrap", org_wrap), ("ctrl-return", org_ctrl_return), ("export", org_export), ("roam", org_roam)]),
     "keys": (keys_project, "README.txt", [
         ("dashboard", keys_dashboard), ("dashboard-leader", keys_dashboard_leader), ("dashboard-motion", keys_dashboard_motion),
         ("states", keys_states), ("user-bindings", keys_user_bindings), ("esc-then-ex", keys_esc_then_ex), ("parity", keys_parity)]),

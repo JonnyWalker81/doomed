@@ -11,7 +11,7 @@ fn face() -> Face {
 
 /// Window ID showing TEXT 100 pixels wide, with FRINGES on both sides.
 fn window(id: u64, text: &str, fringes: u32) -> WindowSnapshot {
-    WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+    WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
         id, width: 100, height: 60, start_byte: 0, point_byte: 0, buffer_version: 1,
         text: TextSlice { extends: vec![], utf8: text.into(), face_runs: vec![], raw: vec![] },
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),

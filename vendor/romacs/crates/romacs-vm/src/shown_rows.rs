@@ -544,6 +544,29 @@ impl Vm {
         Ok(walk)
     }
 
+    /// The `wrap-prefix' widths of WINDOW's lines of BUFFER starting at
+    /// STARTS, (display byte, buffer byte) pairs in order: where the width
+    /// changes, from none (`WindowSnapshot::wrap_prefixes`). Read at each
+    /// line's start, from its text and overlays, else the variable.
+    fn wrap_prefixes(&mut self, window: Value, buffer: Value, starts: &[(usize, usize)]) -> Result<Vec<(usize, u16)>> {
+        let Some(&slot) = self.names.get("wrap-prefix") else { return Ok(vec![]) };
+        let symbol = Value::reference(slot + 1, 7);
+        let variable = self.buffer_variable(buffer, "wrap-prefix").ok().filter(|v| !matches!(*v, Value::NIL | Value::UNBOUND)).unwrap_or(Value::NIL);
+        let len = self.shown_text(buffer).map_or(0, |b| b.len_bytes());
+        let (mut out, mut last, mut widths) = (vec![], 0u16, Vec::<(Value, u16)>::new());
+        for &(display, byte) in starts {
+            let mut prefix = if byte < len { self.char_property_at_byte(buffer, byte, symbol, Some(window))?.0 } else { Value::NIL };
+            if prefix == Value::NIL { prefix = variable; }
+            let columns = if prefix == Value::NIL { 0 } else if let Some(&(_, known)) = widths.iter().find(|(v, _)| *v == prefix) { known } else {
+                let columns = u16::try_from(crate::prim::prefix_columns(self, prefix).map_err(|e| match e { crate::prim::Fault::Error(message) => message, _ => "wrap-prefix: not a width".into() })?).unwrap_or(u16::MAX);
+                widths.push((prefix, columns));
+                columns
+            };
+            if columns != last { out.push((display, columns)); last = columns; }
+        }
+        Ok(out)
+    }
+
     /// The text QUESTION asks of WALK, a walk of WINDOW's rows through
     /// its end, in the form a snapshot publishes.
     pub(super) fn shown_from(&mut self, window: Value, walk: &Walk, question: Question) -> Result<ShownText> {
@@ -569,8 +592,10 @@ impl Vm {
             let start_byte = question.start_byte.clamp(question.shown.start, question.shown.end) - base;
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
+            let starts: Vec<_> = std::iter::once(0).chain(text.utf8.match_indices('\n').map(|(at, _)| at + 1)).filter(|&at| at < len).map(|at| (at, base + at)).collect();
+            let wrap_prefixes = self.wrap_prefixes(window, buffer, &starts)?;
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers, marks: None });
+                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers, wrap_prefixes, marks: None });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -591,8 +616,9 @@ impl Vm {
             let published = faces.published(ft);
             self.relative_stretches(relative, published, &mut stretches)?;
         }
+        let wrap_prefixes = self.wrap_prefixes(window, buffer, &within(&walk.starts, from, end, |s| s.0, |s, at| (at, s.1)))?;
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }) })
+            segments: Some(segments), stretches, images, wrap_flips, line_numbers, wrap_prefixes, marks: walk.key.is_some().then_some(Published { first, last, from }) })
     }
 }
 

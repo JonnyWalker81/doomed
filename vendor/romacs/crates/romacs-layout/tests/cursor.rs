@@ -82,7 +82,7 @@ fn cursor_type_kinds_are_the_published_cursor_styles() {
 fn unused_faces_do_not_multiply_unicode_bindings() {
     let vm = Vm::new();
     let face = vm.display_default_face().unwrap();
-    let snapshot = romacs_layout_input::WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+    let snapshot = romacs_layout_input::WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
         id: 1, width: 800, height: 400, start_byte: 0, point_byte: 0, buffer_version: 1,
         text: romacs_layout_input::TextSlice { extends: vec![], utf8: "Καλημέρα Жизнь".into(), face_runs: vec![], raw: vec![] },
         mode_line: None, mode_line_face: romacs_layout_input::FaceHandle(0), header_line: None, header_line_face: romacs_layout_input::FaceHandle(0), vscroll_px: 0, hscroll: Default::default(), tab_width: 8, wrap: Default::default(), cursor_off: false, cursor: Default::default(), stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, chrome: Default::default(),

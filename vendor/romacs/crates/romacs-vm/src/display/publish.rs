@@ -367,7 +367,7 @@ impl Vm {
         let window = self.var(root);
         let w = self.window(window)?;
         let (id, buffer) = (w.id, w.buffer);
-        let ShownText { text: TextSlice { utf8, face_runs, raw, extends }, start_byte, point_byte, faces, base, range: _, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, line_numbers, marks } = shown;
+        let ShownText { text: TextSlice { utf8, face_runs, raw, extends }, start_byte, point_byte, faces, base, range: _, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, wrap_prefixes, line_numbers, marks } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
@@ -387,7 +387,7 @@ impl Vm {
             wrap: self.window_line_wrap(window, buffer)?,
             cursor_off: self.window(window)?.cursor_off,
             cursor: self.window_cursor_kinds(window, buffer)?,
-            stretches, images, wrap_flips, line_numbers, chrome,
+            stretches, images, wrap_flips, line_numbers, wrap_prefixes, chrome,
             underline_rules: self.buffer_underline_rules(buffer),
             band_stretches, header_line_rule,
         };

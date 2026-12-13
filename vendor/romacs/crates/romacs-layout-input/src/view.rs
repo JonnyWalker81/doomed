@@ -194,6 +194,8 @@ pub struct WindowCtx<'a> {
     pub right_fringe: u32,
     pub line_glyphs: [Option<char>; 2],
     pub line_numbers: Option<&'a LineNumbers>,
+    /// `WindowSnapshot::wrap_prefixes'.
+    pub wrap_prefixes: &'a [(usize, u16)],
     pub faces: &'a [Face],
     pub point_byte: Option<usize>,
     pub font_selection: FontSelectionState,

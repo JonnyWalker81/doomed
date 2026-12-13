@@ -16,7 +16,7 @@ fn alternative_snapshot_skipped_round_trip_reaches_retained_resolver() {
             buffer_id: None,
             x: 0,
             y: 0,
-            snapshot: WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+            snapshot: WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
                 id: 1,
                 width: 400,
                 height: 300,

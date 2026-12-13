@@ -51,6 +51,26 @@ impl Leaf<'_> {
         let rule = self.vm.width_rule().map_err(Fault::Error)?;
         Value::integer(self.char_width_in(c, display, &rule)?).map_err(Fault::Error)
     }
+    /// The columns PREFIX, a `wrap-prefix' or `line-prefix' value, takes:
+    /// a string's width, a `(space :width N)' or `(space :align-to N)'
+    /// spec's N columns; nothing else.
+    pub(crate) fn prefix_columns(&mut self, prefix: Value) -> std::result::Result<usize, Fault> {
+        if let Some(view) = self.vm.str_view(prefix) {
+            let chars = view.chars;
+            return Ok(self.uncomposed_width(prefix, 0, chars)?.integer_value().unwrap_or(0).max(0) as usize);
+        }
+        let Some((head, mut rest)) = self.vm.cons_pair_if(prefix) else { return Ok(0) };
+        if head != self.intern("space") { return Ok(0); }
+        let (width, align) = (self.intern(":width"), self.intern(":align-to"));
+        while let Some((key, tail)) = self.vm.cons_pair_if(rest) {
+            let Some((value, tail)) = self.vm.cons_pair_if(tail) else { break };
+            if (key == width || key == align) && let Some(n) = self.number_value(value) {
+                return Ok(n.max(0.0).round() as usize);
+            }
+            rest = tail;
+        }
+        Ok(0)
+    }
     /// lisp_string_width over characters FROM..TO. A unibyte string's
     /// characters are its bytes, as GNU reads them.
     pub(crate) fn string_width(&mut self, string: Value, from: usize, to: usize) -> super::super::Out {

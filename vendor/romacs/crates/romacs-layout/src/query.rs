@@ -128,7 +128,7 @@ impl<'a, 'v> Env<'a, 'v> {
         let mut table = Table::new(ctx.faces);
         let default = table.get(0, kept.faces, kept.fonts)?;
         let metrics0 = default.metrics;
-        let fast_rows = fast_rows && ctx.vscroll_px == 0 && ctx.line_numbers.is_none()
+        let fast_rows = fast_rows && ctx.vscroll_px == 0 && ctx.line_numbers.is_none() && ctx.wrap_prefixes.is_empty()
             && !default.binds_ascii() && default.boxed().is_none() && metrics0.2 > 0.0;
         let numbers_cell = match ctx.line_numbers {
             Some(numbers) => table.get(numbers.face.0 as usize, kept.faces, kept.fonts)?.metrics.2,
@@ -179,7 +179,7 @@ impl<'a, 'v> Env<'a, 'v> {
             let nl = view.newline_after(start, limit);
             let end = nl.unwrap_or(limit);
             let whole = nl.is_some() || end == bounds.end;
-            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers };
+            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers, wrap_prefixes: self.ctx.wrap_prefixes };
             return self.make_line(view, kept, span, whole, context);
         }
         let mut budget = self.row_budget(context.shift);
@@ -210,10 +210,10 @@ impl<'a, 'v> Env<'a, 'v> {
             if nl.is_some() || probe >= limit {
                 let end = nl.unwrap_or(limit);
                 let whole = nl.is_some() || end == bounds.end;
-                let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers };
+                let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers, wrap_prefixes: self.ctx.wrap_prefixes };
                 return self.make_line(view, kept, span, whole, context);
             }
-            let span = ViewSpan { start, end: probe, has_newline: false, line_numbers: self.ctx.line_numbers };
+            let span = ViewSpan { start, end: probe, has_newline: false, line_numbers: self.ctx.line_numbers, wrap_prefixes: self.ctx.wrap_prefixes };
             let text = self.line_view.read_from_view(view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
             let line = Rc::new(self.line_view.own(&text));
             let rise = (self.metrics0.0, self.metrics0.1);
@@ -570,6 +570,16 @@ fn position_at<'v>(
     start: usize, goal: Goal,
 ) -> Result<usize, String> {
     if env.ctx.width == 0 { return Ok(start); }
+    // A row that continues a line shows its wrap prefix first, which the
+    // line read from START, laid out as a line of its own, does not.
+    let goal = match goal {
+        Goal::Text(x) if line_start(view, start) != start => {
+            let prefixes = env.ctx.wrap_prefixes;
+            let columns = prefixes.partition_point(|prefix| prefix.0 <= line_start(view, start)).checked_sub(1).map_or(0, |at| prefixes[at].1);
+            Goal::Text(x - f32::from(columns) * env.metrics0.2)
+        }
+        goal => goal,
+    };
     let handle = env.read_line(view, kept, start, view.bounds().end, false, None)?;
     Ok(handle.row(0, kept).map_or(start, |row| handle.start + handle.goal(&row, goal, kept)))
 }
@@ -1001,7 +1011,7 @@ mod tests {
             WindowCtx {
                 window_id: 1, width, body_height, vscroll_px: 0, hscroll, wrap, tab_width: 8,
                 left_fringe: 8, right_fringe: 8, line_glyphs: [None; 2],
-                line_numbers: self.line_numbers.as_ref(), faces: &self.faces, point_byte: None,
+                line_numbers: self.line_numbers.as_ref(), wrap_prefixes: &[], faces: &self.faces, point_byte: None,
                 font_selection: FontSelectionState::default(), font_alternatives: &self.alts,
                 fontsets: &self.fontsets, no_font: &self.no_font,
             }

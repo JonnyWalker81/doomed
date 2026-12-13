@@ -17,7 +17,7 @@ fn slice(text: &str) -> TextSlice {
 }
 
 fn window(text: &str, faces: Vec<Face>) -> WindowSnapshot {
-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None, id: 1, width: 400, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1,
+    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None, id: 1, width: 400, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1,
         mode_line: Some(slice(&format!("m{NONE}l"))), mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Default::default(), tab_width: 8, wrap: Default::default(), cursor_off: false, cursor: Default::default(), stretches: vec![], images: vec![], wrap_flips: vec![],
         line_numbers: None, chrome: Default::default(), text: slice(text), faces }

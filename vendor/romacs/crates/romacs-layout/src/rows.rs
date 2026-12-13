@@ -112,6 +112,7 @@ fn first_difference(a: &LineText, b: &LineText) -> usize {
         let first = |line: &LineText| line.runs.iter().find(|run| run.slot as usize >= same).map_or(usize::MAX, |run| run.start);
         at = at.min(first(a)).min(first(b));
     }
+    if a.wraps != b.wraps { return 0; }
     at.min(first_listed(&a.raw, &b.raw, |&byte| byte)).min(first_listed(&a.flips, &b.flips, |&byte| byte))
         .min(first_listed(&a.labels, &b.labels, |label| label.0))
         .min(first_listed(&a.stretches, &b.stretches, |s| s.byte)).min(first_listed(&a.images, &b.images, |i| i.byte))
@@ -133,7 +134,7 @@ fn tail<T>(list: &[T], from: usize, byte: impl Fn(&T) -> usize) -> &[T] { &list[
 /// reads there, the line's end included; none when their ends differ.
 /// Never before FROM, where they first differ.
 fn common_end(old: &LineText, new: &LineText, from: usize) -> Option<usize> {
-    if (old.extend, old.newline) != (new.extend, new.newline) || old.faces.len() != new.faces.len()
+    if (old.extend, old.newline) != (new.extend, new.newline) || old.faces.len() != new.faces.len() || old.wraps != new.wraps
         || !old.faces.iter().zip(new.faces.iter()).all(|(a, b)| Rc::ptr_eq(a, b)) { return None; }
     let room = old.text.len().min(new.text.len()) - from;
     let common = common_suffix(&old.text.as_bytes()[old.text.len() - room..], &new.text.as_bytes()[new.text.len() - room..]);

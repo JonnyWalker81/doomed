@@ -20,7 +20,7 @@ fn text(utf8: &str) -> TextSlice {
 }
 
 fn window(id: u64, x: u32) -> PlacedWindowSnapshot {
-    let snapshot = WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+    let snapshot = WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
         id, width: 300, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1, text: text("hello"),
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),

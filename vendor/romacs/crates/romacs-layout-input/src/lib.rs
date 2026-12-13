@@ -407,6 +407,11 @@ pub struct WindowSnapshot {
     pub wrap_flips: Vec<u32>,
     /// `display-line-numbers': what starts each row.
     pub line_numbers: Option<LineNumbers>,
+    /// `wrap-prefix': (byte of a buffer line's start in TEXT, columns its
+    /// wrap prefix takes) where that width changes, sorted. A row that
+    /// continues a line starts that many columns in (xdisp.c
+    /// handle_line_prefix); none where no line has one.
+    pub wrap_prefixes: Vec<(usize, u16)>,
     /// The margins and fringes around the text area: WIDTH is the text
     /// area's, and the window's placed X its left edge.
     pub chrome: WindowChrome,
@@ -721,12 +726,12 @@ impl WindowSnapshot {
     pub fn lays_out_like_with(&self, other: &Self, point: bool) -> bool {
         // Exhaustive, so a new field must be placed on one side or the other.
         let WindowSnapshot { id, width, height, start_byte, point_byte, buffer_version: _,
-            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off: _, cursor, stretches, images, wrap_flips, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
+            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off: _, cursor, stretches, images, wrap_flips, line_numbers, wrap_prefixes, chrome, underline_rules, band_stretches, header_line_rule } = self;
         let point = point || self.point_moves_glyphs();
         (*id, *width, *height, *start_byte, *mode_line_face, *header_line_face, *vscroll_px, *hscroll, *tab_width)
             == (other.id, other.width, other.height, other.start_byte, other.mode_line_face, other.header_line_face, other.vscroll_px, other.hscroll, other.tab_width)
             && (!point || *point_byte == other.point_byte)
-            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
+            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *line_numbers == other.line_numbers && *wrap_prefixes == other.wrap_prefixes && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
             && *underline_rules == other.underline_rules && *band_stretches == other.band_stretches && *header_line_rule == other.header_line_rule
             && *cursor == other.cursor
     }
