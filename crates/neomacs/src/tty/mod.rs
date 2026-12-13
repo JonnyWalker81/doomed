@@ -16,6 +16,7 @@ mod init_world;
 mod input;
 mod paint;
 mod render;
+mod splash;
 mod term;
 #[cfg(test)]
 mod layout_tests;
@@ -47,6 +48,7 @@ pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
     };
     let caps = capabilities();
     let size = term::size();
+    splash::start(start, size);
     let session = std::thread::Builder::new()
         .name("neomacs-evaluator".into())
         .stack_size(super::EVALUATOR_STACK_SIZE)
@@ -55,6 +57,7 @@ pub fn run(args: Vec<String>, store: Option<std::path::PathBuf>) -> ExitCode {
         Ok(thread) => thread.join().unwrap_or_else(|_| Err("the evaluator panicked".into())),
         Err(error) => Err(format!("spawn evaluator: {error}")),
     };
+    splash::stop();
     term::leave();
     term::settle_log();
     match result {
@@ -137,6 +140,7 @@ fn session(args: &[String], store: Option<std::path::PathBuf>, wake: std::os::fd
     let stats = Rc::new(RefCell::new(Stats::default()));
     let report = stats.clone();
     vm.set_session_host(Some(Box::new(move |code| {
+        splash::stop();
         term::leave();
         term::settle_log();
         report_stats(&report.borrow(), start);

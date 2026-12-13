@@ -174,6 +174,7 @@ impl Terminal {
 
     fn paint(&mut self, frame: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> {
         let started = Instant::now();
+        super::splash::stop();
         {
             let mut stats = self.stats.borrow_mut();
             if let Some(key) = stats.key_at.take() {

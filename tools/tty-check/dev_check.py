@@ -127,12 +127,24 @@ class Dev(dc.Doom):
     def __init__(self, emacs, files, extra_env=None, lsp=True, **kw):
         self.spawned = {}
         env = {"DOOM_TTY_LSP": "1"} if lsp else {}
+        loaded = os.path.join(work(emacs), f"idle-loaded-{os.getpid()}")
+        if os.path.exists(loaded):
+            os.remove(loaded)
+        env["DOOM_TTY_IDLE_LOADED"] = loaded
         env.update(extra_env or {})
         # Ready once doom-modeline draws the file: a C-g (each Lisp query
         # starts with one) any earlier can abort Doom's startup.
         name = os.path.basename(files[0])
         try:
             super().__init__(emacs, files, env, ready=lambda sc: name in dc.mode_rows(sc), **kw)
+            # Doom's idle loader drops a package when a key arrives while it
+            # loads (site-start.el): no key until it is through.
+            began = time.monotonic()
+            while not os.path.exists(loaded):
+                if time.monotonic() - began > 240:
+                    raise Failed(f"Doom's idle loader never finished\n{self.s.screen.dump()}")
+                self.s.pump_quietly(0.25)
+            self.idle_loaded = time.monotonic() - began
         except BaseException:
             if hasattr(self, "s"):
                 self.close()
@@ -933,20 +945,21 @@ def edit_multiple_cursors(d, root):
 
 
 def edit_snippet(d, root):
-    """`struct' TAB in a Rust buffer. The user's own rust-mode/struct
-    (~/.doom.d/snippets) shares its uuid with doom-snippets' rust-mode/struct,
-    and doom-snippets' wins, in GNU too: `struct Name {' with Name a field."""
+    """`struct' TAB in a Rust buffer expands the user's own rust-mode/struct
+    (~/.doom.d/snippets): a derive line whose field comes first, then the
+    name.  (When a key cut Doom's idle loader short, doom-snippets' struct
+    won instead, in GNU too; Dev waits for the loader.)"""
     fresh_edit(d, root, "src/lib.rs", "pub fn lib() {}\n")
-    # Doom loads yasnippet only on idle (:defer-incrementally) or on demand;
-    # an editor this suite keeps busy waits for it as a user's idle one has.
-    d.until("(format \"%S\" (list (bound-and-true-p yas-minor-mode) (featurep 'yasnippet) (bound-and-true-p yas-global-mode) (length doom-incremental-packages)))",
-            lambda v: v.startswith('"(t '), 120, "yasnippet never came on in the Rust buffer", gap=10.0)
+    d.until("(format \"%S\" (list (bound-and-true-p yas-minor-mode) (featurep 'yasnippet)))",
+            lambda v: v.startswith('"(t '), 30, "yasnippet is not on in the Rust buffer", gap=5.0)
     d.keys("G", "o", "struct", "\t")
-    d.expect(has("struct Name {"), "struct TAB did not expand the snippet")
+    d.expect(lambda sc: "#[derive(Debug, Clone)]" in sc.text() and "struct Name {" in sc.text(), "struct TAB did not expand the snippet")
+    d.keys("\t")
+    d.s.settle()
     d.keys("Point", "\x1b")
-    d.expect(has("struct Point {"), "the snippet's field did not take Point")
+    d.expect(has("struct Point {"), "the snippet's second field did not take Point")
     text = buffer_text(d)
-    if "struct Point {\n" not in text or not text.rstrip().endswith("}"):
+    if "#[derive(Debug, Clone)]\nstruct Point {\n" not in text or not text.rstrip().endswith("}"):
         raise Failed(f"the snippet left {text!r}")
 
 
@@ -1430,7 +1443,7 @@ def run_session(emacs, name, only_checks=None):
     root = builder(emacs)
     failed = 0
     d = Dev(emacs, [os.path.join(root, first)], lsp=name in LSP_SESSIONS)
-    print(f"{name}: doom started: screen {d.first_screen:.1f}s settled {d.settled:.1f}s", flush=True)
+    print(f"{name}: doom started: screen {d.first_screen:.1f}s settled {d.settled:.1f}s idle loader {d.idle_loaded:.1f}s", flush=True)
     try:
         for check, fn in checks:
             if only_checks and check not in only_checks and check != "attach":

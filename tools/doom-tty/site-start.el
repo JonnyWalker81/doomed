@@ -50,3 +50,19 @@
                   (message "doom-tty: raising the planted config error")
                   (error "doom-tty planted config error")))
               '((name . doom-tty-plant))))
+
+;; tools/tty-check/dev_check.py waits, without typing, for Doom's idle
+;; loader before its first key: `doom-load-packages-incrementally' drops a
+;; package for the session when input arrives while it loads (its
+;; `while-no-input' answers t, as when the load finished), in GNU as here.
+;; This writes the named file once every incremental package is loaded.
+(when-let* ((done (getenv "DOOM_TTY_IDLE_LOADED")))
+  (add-hook 'doom-after-init-hook
+            (lambda ()
+              (let (timer)
+                (setq timer
+                      (run-with-timer
+                       1 1 (lambda ()
+                             (when (seq-every-p #'featurep (cdr doom-incremental-packages))
+                               (cancel-timer timer)
+                               (write-region "" nil done nil 'silent)))))))))
