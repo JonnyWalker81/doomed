@@ -105,7 +105,8 @@ impl Vm {
             ("laid", self.display_state.laid_empty()),
         ];
         if let Some((field, _)) = checks.iter().find(|(_, ok)| !ok) {
-            return Err(format!("no world captured: {field} is not at rest"));
+            let held = if *field == "subprocesses" { format!(" ({})", self.subprocesses.held()) } else { String::new() };
+            return Err(format!("no world captured: {field} is not at rest{held}"));
         }
         self.caches_quiescent()?;
         self.no_foreign_resource()

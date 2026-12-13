@@ -25,6 +25,7 @@ pub(super) struct LoadActive {
     in_artifact: usize,
     regimes: Vec<SourceRegime>,
     file_specials: Vec<LocalSpecials>,
+    reading: Vec<(Vec<u8>, usize)>,
 }
 #[derive(Default, romacs_snapshot::Snapshot)]
 pub(super) struct Loader {
@@ -52,6 +53,10 @@ pub(super) struct Loader {
     regimes: Vec<SourceRegime>,
     /// The outer file's `(defvar X)`s, saved by each load in progress.
     file_specials: Vec<LocalSpecials>,
+    /// Each source load in progress, innermost last: its file's bytes and
+    /// where its reading stands, the stream GNU binds `standard-input` to
+    /// (lread.c readevalloop), so a `read` of nil there takes the next form.
+    reading: Vec<(Vec<u8>, usize)>,
     /// The last compiled load's local specials memo, with the slots its
     /// names resolve to: another load's units start a memo of their own.
     pub(super) specials: Option<(Arc<Vec<usize>>, crate::function_codec::SpecialsMemo)>,
@@ -64,6 +69,7 @@ impl Loader {
             in_artifact: std::mem::take(&mut self.in_artifact),
             regimes: std::mem::take(&mut self.regimes),
             file_specials: std::mem::take(&mut self.file_specials),
+            reading: std::mem::take(&mut self.reading),
         }
     }
 
@@ -73,6 +79,17 @@ impl Loader {
         self.in_artifact = active.in_artifact;
         self.regimes = active.regimes;
         self.file_specials = active.file_specials;
+        self.reading = active.reading;
+    }
+
+    /// The innermost source load's unread bytes and where they start.
+    pub(crate) fn load_stream(&self) -> Option<(Vec<u8>, usize)> {
+        self.reading.last().map(|(source, at)| (source[*at..].to_vec(), *at))
+    }
+
+    /// Move the innermost source load's reading to byte AT.
+    pub(crate) fn load_stream_read_to(&mut self, at: usize) {
+        if let Some(reading) = self.reading.last_mut() { reading.1 = at }
     }
 
     /// PATH's index in `files`, added at the end when new.
@@ -903,8 +920,9 @@ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compil
 /// (VM2-LEXBIND1), elsewhere under its default t; then its
 /// `lread--unescaped-character-literals`, then `load-with-code-conversion`'s
 /// `load-in-progress` (held over the after-load forms) and file names, then
-/// readevalloop's. GNU's bindings of the reading buffer (`standard-input`,
-/// `eval-buffer-list`) have no counterpart: VM2 reads the file's bytes.
+/// readevalloop's. GNU's binding of `standard-input` to the file is
+/// `Loader::reading`, which a `read` of nil reads from; `eval-buffer-list`
+/// has no counterpart: VM2 reads the file's bytes.
 fn load_source<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, (named, path): (&str, &Path), (source, explicit): (&[u8], bool), values: &RootFrame, out: Out<'_>) -> Result<()> {
     file_shorthands(m, gc.by_ref(), source, (values, LOAD_SHORTHANDS))?;
     let (outer, history_slot) = m.leaf((), |vm, ()| (vm.mutator.dynamic.len(), vm.slot("current-load-list")));
@@ -955,8 +973,15 @@ pub(crate) fn lexical_cookie(source: &[u8]) -> bool {
         .chars().take_while(|c| !c.is_whitespace() && *c != ';').collect();
     value != "nil"
 }
-/// Read and evaluate SOURCE's forms, the last one's value going to OUT.
+/// Read and evaluate SOURCE's forms, the last one's value going to OUT,
+/// SOURCE being the load's stream meanwhile (`Loader::reading`).
 fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, source: &[u8], history_slot: usize, out: Out<'_>) -> Result<()> {
+    m.leaf(source, |vm, source| vm.loader.reading.push((source.to_vec(), 0)));
+    let result = eval_stream_forms(m, gc.by_ref(), path, source, history_slot, out);
+    m.leaf((), |vm, ()| { vm.loader.reading.pop(); });
+    result
+}
+fn eval_stream_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, source: &[u8], history_slot: usize, out: Out<'_>) -> Result<()> {
     let step_file = m.leaf(path, |vm, path| vm.loader.file_index(path));
     let mut at = 0;
     let mut ordinal = 0;
@@ -985,6 +1010,7 @@ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, 
             file: path.to_string_lossy().into_owned(), line,
             head: form_source().trim_start().lines().next().unwrap_or("").chars().take(80).collect(),
         });
+        m.leaf(at + used, |vm, end| vm.loader.load_stream_read_to(end));
         let evaluated = eval_toplevel(m, gc.by_ref(), (&form, 0), true, 0, out);
         m.leaf(form, Vm::drop_frame);
         let evaluated = m.leaf(evaluated, Vm::world_form_finished);
@@ -1003,7 +1029,7 @@ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, 
                 ));
             }
         }
-        at += used;
+        at = m.leaf((), |vm, ()| vm.loader.reading.last().map(|reading| reading.1)).unwrap_or(at + used);
     }
     m.leaf(history_slot, |vm, history_slot| {
         vm.loader.completed_files += 1;

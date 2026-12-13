@@ -19,7 +19,7 @@ from pathlib import Path
 
 NEOMACS_VERSION = "32.0"
 NEOMACS_BUILD = "build-32.0.50"
-FOREIGN_LISP_DIR = re.compile(r"""\(add-to-list 'load-path "[^"]*/share/emacs/(?:[0-9.]+/)?(?:lisp|site-lisp)(?:/[^"]*)?"\) ?""")
+EMACS_LISP_ROOT = re.compile(r"""'load-path "([^"]*)/share/emacs/[0-9.]+/lisp\b""")
 BUILD_DIR = re.compile(r"/\.local/straight/(build-[0-9.]+)/")
 
 
@@ -33,6 +33,18 @@ def synced_profiles(profile_dir):
     return sorted(versions, key=lambda v: tuple(map(int, v.split("."))))
 
 
+def foreign_lisp_dirs(text):
+    """A pattern for the syncing Emacs's own Lisp directories in TEXT: every
+    load-path entry under the install that holds share/emacs/VERSION/lisp.
+    Packages beside it (a nix emacs-packages-deps, say) stay: GNU loads them,
+    some with a compiled module (jinx, vterm)."""
+    roots = sorted(set(EMACS_LISP_ROOT.findall(text)))
+    if not roots:
+        return re.compile(r"(?!)")
+    alternatives = "|".join(re.escape(root) for root in roots)
+    return re.compile(r"""\(add-to-list 'load-path "(?:%s)/share/emacs/[^"]*"\) ?""" % alternatives)
+
+
 def derive(emacsdir, source_version=None, dry_run=False):
     """Write neomacs's profile from GNU's SOURCE_VERSION one; return what was done."""
     emacsdir = Path(emacsdir)
@@ -43,17 +55,18 @@ def derive(emacsdir, source_version=None, dry_run=False):
     source_version = source_version or versions[-1]
     source = profile_dir / f"init.{source_version}.el"
     text = source.read_text(encoding="utf-8")
+    foreign = foreign_lisp_dirs(text)
     builds = sorted(set(BUILD_DIR.findall(text)))
     if len(builds) != 1:
         sys.exit(f"doom-neomacs-profile: {source} names {len(builds)} straight build directories {builds}, expected one")
     target = profile_dir / f"init.{NEOMACS_VERSION}.el"
     link = emacsdir / ".local/straight" / NEOMACS_BUILD
-    done = [f"{target} <- {source.name}, {len(FOREIGN_LISP_DIR.findall(text))} GNU Lisp directories dropped",
+    done = [f"{target} <- {source.name}, {len(foreign.findall(text))} GNU Lisp directories dropped",
             f"{link} -> {builds[0]}"]
     if not dry_run:
         if target.is_symlink():
             target.unlink()
-        target.write_text(FOREIGN_LISP_DIR.sub("", text), encoding="utf-8")
+        target.write_text(foreign.sub("", text), encoding="utf-8")
         if link.is_symlink() and str(Path(link.readlink())) != builds[0]:
             link.unlink()
         if not link.exists() and not link.is_symlink():

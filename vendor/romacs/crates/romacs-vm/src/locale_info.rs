@@ -48,7 +48,7 @@ pub(crate) fn collate(a: &[u32], b: &[u32], locale: Option<&std::ffi::CStr>, ign
         format!("Invalid locale {}: {}", name.to_string_lossy(), crate::prim::strerror(err.raw_os_error().unwrap_or(0)))
     })?;
     let wide = |s: &[u32]| -> Vec<libc::wchar_t> {
-        s.iter().map(|&c| if ignore_case { loc.lower(c) } else { c }.cast_signed()).chain([0]).collect()
+        s.iter().map(|&c| if ignore_case { loc.lower(c) } else { c } as libc::wchar_t).chain([0]).collect()
     };
     loc.collate(&wide(a), &wide(b))
         .map(|res| res.cmp(&0))

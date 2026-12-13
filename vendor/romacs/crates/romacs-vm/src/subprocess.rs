@@ -171,6 +171,12 @@ impl Table {
     pub(crate) fn is_empty(&self) -> bool {
         self.channels.is_empty() && self.waits.is_empty() && self.deleted.is_empty()
     }
+    /// What keeps the table from being empty: each kind with its children's pids.
+    pub(crate) fn held(&self) -> String {
+        let deleted: Vec<i32> = self.deleted.iter().map(|(pid, _)| *pid).collect();
+        let channels: Vec<i32> = self.channels.values().map(|c| c.pid).collect();
+        format!("channels {channels:?}, call-process waits {}, deleted unreaped {deleted:?}", self.waits.len())
+    }
     pub(crate) fn insert_wait(&mut self, child: ChildWait) -> u64 {
         self.next_wait += 1;
         self.waits.insert(self.next_wait, child);

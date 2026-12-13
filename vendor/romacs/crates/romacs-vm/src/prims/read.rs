@@ -47,6 +47,12 @@ fn from_string(call: ReadCall<'_, '_, '_, '_>) -> bool {
 /// under the engine's permission; with LOCATE, its symbols with position.
 fn from_stream(call: ReadCall<'_, '_, '_, '_>, locate: bool) -> bool {
     let ReadCall { m, gc, start, argc, out } = call;
+    if let Some((rest, at)) = m.leaf((start, argc), |vm, (start, argc)| {
+        let stream = if argc > 0 { vm.mutator.stack[start] } else { Value::NIL };
+        (stream == Value::NIL && Leaf::new(vm).read_stream(stream).is_err()).then(|| vm.loader.load_stream()).flatten()
+    }) {
+        return from_load(m, gc, &rest, at, out);
+    }
     let Some(root) = m.leaf((start, argc, out), |vm, (start, argc, out)| {
         let stream = if argc > 0 { vm.mutator.stack[start] } else { Value::NIL };
         match Leaf::new(vm).read_stream(stream) {
@@ -64,6 +70,23 @@ fn from_stream(call: ReadCall<'_, '_, '_, '_>, locate: bool) -> bool {
         let stream = vm.mutator.external_roots[root];
         vm.mutator.external_roots.truncate(root);
         let outcome = Leaf::new(vm).stream_read(read, stream);
+        land(vm, out, outcome)
+    })
+}
+
+/// `read' of nil in a source load, where GNU's `standard-input' is the file
+/// (lread.c readevalloop): the form at byte AT of the file, whose unread
+/// bytes are REST; the load goes on after it.
+fn from_load<'b>(m: &mut crate::brand::Mx<'_, 'b, crate::Vm>, gc: crate::brand::Gc<'_, 'b>, rest: &[u8], at: usize, out: &crate::gc::RootFrame) -> bool {
+    crate::reader::read_next(m, gc, rest, (out, at), |vm, (out, at), read| {
+        let outcome = match read {
+            Ok(Some((value, _, used))) => {
+                vm.loader.load_stream_read_to(at + used);
+                Ok(value)
+            }
+            Ok(None) => Err(crate::prim::Fault::EndOfFile),
+            Err((message, _)) => Err(crate::prim::Fault::ReadSyntax(message)),
+        };
         land(vm, out, outcome)
     })
 }

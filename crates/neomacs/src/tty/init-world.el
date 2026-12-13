@@ -266,6 +266,18 @@ Non-nil when startup reached the end of the init file."
       ;; A database init opened is this process's: closed, as Emacs's exit
       ;; closes it; the package opens it again at its next use.
       (run-hooks 'neomacs-init-world-capture-hook)
+      ;; A process init or the preload started is this process's, which an
+      ;; image cannot hold.  One that ends by itself (envrc's direnv export
+      ;; in a directory with an `.envrc') gets a few seconds to finish and
+      ;; run its sentinel; a server still running then (copilot's) is
+      ;; deleted, as exiting Emacs deletes it, and its package starts it
+      ;; again when the session needs it.
+      (let ((deadline (+ (float-time) 5)))
+        (while (and (seq-some #'process-live-p (process-list)) (< (float-time) deadline))
+          (accept-process-output nil 0.05)))
+      (mapc #'delete-process (process-list))
+      ;; The killed children are reaped as the wait reads their exits.
+      (dotimes (_ 20) (accept-process-output nil 0.05))
       reached))
 
   (defun neomacs--init-world-stage-trace ()

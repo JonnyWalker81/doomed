@@ -555,3 +555,888 @@ index 74c1f2f..156515d 100644
          Ok(metadata) => metadata,
          Err(_) => return Ok(Value::NIL),
      };
+diff --git a/crates/romacs-layout-input/src/lib.rs b/crates/romacs-layout-input/src/lib.rs
+index dc66fdb..04700f0 100644
+--- a/crates/romacs-layout-input/src/lib.rs
++++ b/crates/romacs-layout-input/src/lib.rs
+@@ -407,6 +407,11 @@ pub struct WindowSnapshot {
+     pub wrap_flips: Vec<u32>,
+     /// `display-line-numbers': what starts each row.
+     pub line_numbers: Option<LineNumbers>,
++    /// `wrap-prefix': (byte of a buffer line's start in TEXT, columns its
++    /// wrap prefix takes) where that width changes, sorted. A row that
++    /// continues a line starts that many columns in (xdisp.c
++    /// handle_line_prefix); none where no line has one.
++    pub wrap_prefixes: Vec<(usize, u16)>,
+     /// The margins and fringes around the text area: WIDTH is the text
+     /// area's, and the window's placed X its left edge.
+     pub chrome: WindowChrome,
+@@ -721,12 +726,12 @@ impl WindowSnapshot {
+     pub fn lays_out_like_with(&self, other: &Self, point: bool) -> bool {
+         // Exhaustive, so a new field must be placed on one side or the other.
+         let WindowSnapshot { id, width, height, start_byte, point_byte, buffer_version: _,
+-            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off: _, cursor, stretches, images, wrap_flips, line_numbers, chrome, underline_rules, band_stretches, header_line_rule } = self;
++            text, mode_line, mode_line_face, header_line, header_line_face, vscroll_px, hscroll, faces, tab_width, wrap, cursor_off: _, cursor, stretches, images, wrap_flips, line_numbers, wrap_prefixes, chrome, underline_rules, band_stretches, header_line_rule } = self;
+         let point = point || self.point_moves_glyphs();
+         (*id, *width, *height, *start_byte, *mode_line_face, *header_line_face, *vscroll_px, *hscroll, *tab_width)
+             == (other.id, other.width, other.height, other.start_byte, other.mode_line_face, other.header_line_face, other.vscroll_px, other.hscroll, other.tab_width)
+             && (!point || *point_byte == other.point_byte)
+-            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *line_numbers == other.line_numbers && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
++            && *wrap == other.wrap && *stretches == other.stretches && *images == other.images && *wrap_flips == other.wrap_flips && *line_numbers == other.line_numbers && *wrap_prefixes == other.wrap_prefixes && *text == other.text && *mode_line == other.mode_line && *header_line == other.header_line && faces_agree(faces, &other.faces) && *chrome == other.chrome
+             && *underline_rules == other.underline_rules && *band_stretches == other.band_stretches && *header_line_rule == other.header_line_rule
+             && *cursor == other.cursor
+     }
+diff --git a/crates/romacs-layout-input/src/view.rs b/crates/romacs-layout-input/src/view.rs
+index 428e5b0..aa447f2 100644
+--- a/crates/romacs-layout-input/src/view.rs
++++ b/crates/romacs-layout-input/src/view.rs
+@@ -194,6 +194,8 @@ pub struct WindowCtx<'a> {
+     pub right_fringe: u32,
+     pub line_glyphs: [Option<char>; 2],
+     pub line_numbers: Option<&'a LineNumbers>,
++    /// `WindowSnapshot::wrap_prefixes'.
++    pub wrap_prefixes: &'a [(usize, u16)],
+     pub faces: &'a [Face],
+     pub point_byte: Option<usize>,
+     pub font_selection: FontSelectionState,
+diff --git a/crates/romacs-layout/src/alternative_state_tests.rs b/crates/romacs-layout/src/alternative_state_tests.rs
+index ed6a1bf..c60fe1a 100644
+--- a/crates/romacs-layout/src/alternative_state_tests.rs
++++ b/crates/romacs-layout/src/alternative_state_tests.rs
+@@ -16,7 +16,7 @@ fn alternative_snapshot_skipped_round_trip_reaches_retained_resolver() {
+             buffer_id: None,
+             x: 0,
+             y: 0,
+-            snapshot: WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++            snapshot: WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+                 id: 1,
+                 width: 400,
+                 height: 300,
+diff --git a/crates/romacs-layout/src/differential_tests.rs b/crates/romacs-layout/src/differential_tests.rs
+index cf551f6..3a1d3a7 100644
+--- a/crates/romacs-layout/src/differential_tests.rs
++++ b/crates/romacs-layout/src/differential_tests.rs
+@@ -164,7 +164,7 @@ fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
+     let chrome = if rng.chance(40) { WindowChrome { left_fringe: 8, right_fringe: 8, ..WindowChrome::default() } } else { WindowChrome::default() };
+     let band = |rng: &mut Rng| rng.chance(30).then(|| TextSlice { utf8: "-:--  band  (Mode)".into(), face_runs: vec![], raw: vec![], extends: vec![] });
+     let (mode_line, header_line) = (band(rng), band(rng));
+-    WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, buffer_version: 1,
++    WindowSnapshot { wrap_prefixes: vec![], id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, buffer_version: 1,
+         text: TextSlice { utf8, face_runs, raw, extends }, mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
+         vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces, tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
+         cursor: CursorKinds::default(), stretches, images, wrap_flips, line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
+diff --git a/crates/romacs-layout/src/ellipsis_tests.rs b/crates/romacs-layout/src/ellipsis_tests.rs
+index 6db9f3f..0b8eebc 100644
+--- a/crates/romacs-layout/src/ellipsis_tests.rs
++++ b/crates/romacs-layout/src/ellipsis_tests.rs
+@@ -35,7 +35,7 @@ fn ellipsis_from(family: &str) -> Arc<FontsetState> {
+ }
+ 
+ fn frame(utf8: &str, family: &str, fontsets: Arc<FontsetState>) -> FrameSnapshot {
+-    let snapshot = WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
++    let snapshot = WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+         id: 1, width: 300, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1, text: text(utf8),
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
+diff --git a/crates/romacs-layout/src/lib.rs b/crates/romacs-layout/src/lib.rs
+index 2765552..6f89474 100644
+--- a/crates/romacs-layout/src/lib.rs
++++ b/crates/romacs-layout/src/lib.rs
+@@ -52,7 +52,7 @@ pub fn frame_metrics(face: &Face) -> Result<(u32, u32), String> {
+ 
+ /// An empty window in FACE alone: what the frame's character cell is.
+ fn metrics_snapshot(face: &Face) -> WindowSnapshot {
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, buffer_version: 0,
+         text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
+         mode_line_face: romacs_layout_input::FaceHandle(0), header_line: None, header_line_face: romacs_layout_input::FaceHandle(0),
+diff --git a/crates/romacs-layout/src/line.rs b/crates/romacs-layout/src/line.rs
+index e4066dd..b4471b5 100644
+--- a/crates/romacs-layout/src/line.rs
++++ b/crates/romacs-layout/src/line.rs
+@@ -40,6 +40,10 @@ pub(crate) struct LineText {
+     /// how many glyphs its label has. A row from there on starts after a
+     /// gutter that wide.
+     pub(crate) labels: Box<[(usize, u16)]>,
++    /// The columns of `wrap-prefix' a row continuing it starts after,
++    /// from each byte on (the first at 0): `WindowSnapshot::wrap_prefixes'
++    /// inside it. Empty where none applies.
++    pub(crate) wraps: Box<[(usize, u16)]>,
+     /// The face its last row paints past its text in.
+     pub(crate) extend: Option<u16>,
+     /// The face of the newline that ends it; none for the line the text
+@@ -124,6 +128,7 @@ pub(crate) struct LineView {
+     pub(crate) images: Vec<InlineImage>,
+     pub(crate) flips: Vec<usize>,
+     pub(crate) labels: Vec<(usize, u16)>,
++    pub(crate) wraps: Vec<(usize, u16)>,
+     pub(crate) extend: Option<u16>,
+     pub(crate) newline: Option<u16>,
+ }
+@@ -144,6 +149,7 @@ pub(crate) struct ViewSpan<'a> {
+     pub(crate) end: usize,
+     pub(crate) has_newline: bool,
+     pub(crate) line_numbers: Option<&'a LineNumbers>,
++    pub(crate) wrap_prefixes: &'a [(usize, u16)],
+ }
+ 
+ impl LineView {
+@@ -154,6 +160,7 @@ impl LineView {
+         self.raw.clear();
+         self.flips.clear();
+         self.labels.clear();
++        self.wraps.clear();
+         self.runs.clear();
+         self.faces.clear();
+         for &index in &self.indexes { self.slot_of[index as usize] = 0; }
+@@ -192,7 +199,7 @@ impl LineView {
+         table: &mut Table,
+         kept: &mut crate::window::Kept<'_, '_>,
+     ) -> Result<Cow<'a, str>, String> {
+-        let ViewSpan { start, end, has_newline, line_numbers } = span;
++        let ViewSpan { start, end, has_newline, line_numbers, wrap_prefixes } = span;
+         self.reset(start, end, has_newline, table, kept.faces, kept.fonts)?;
+         slices.clear();
+         text_view.slices(start..end, slices);
+@@ -217,9 +224,22 @@ impl LineView {
+                 self.labels.push((label.0 - start, u16::try_from(label.1.len()).unwrap_or(u16::MAX)));
+             }
+         }
++        self.read_wraps(wrap_prefixes);
+         Ok(text)
+     }
+ 
++    /// The wrap prefixes of PREFIXES (`WindowSnapshot::wrap_prefixes`)
++    /// that govern this line's bytes: the one at its start, then those
++    /// inside it.
++    pub(crate) fn read_wraps(&mut self, prefixes: &[(usize, u16)]) {
++        if prefixes.is_empty() { return; }
++        let first = prefixes.partition_point(|prefix| prefix.0 <= self.start);
++        if let Some(&(_, columns)) = first.checked_sub(1).map(|at| &prefixes[at]) && columns > 0 { self.wraps.push((0, columns)); }
++        for &(byte, columns) in prefixes[first..].iter().take_while(|prefix| prefix.0 <= self.end) {
++            self.wraps.push((byte - self.start, columns));
++        }
++    }
++
+     /// The slot table index INDEX has in this line, given one if new.
+     fn slot(&mut self, index: u32, table: &mut Table, faces: &mut Faces, fonts: &mut Fonts<'_>) -> Result<u16, String> {
+         let at = index as usize;
+@@ -243,6 +263,7 @@ impl LineView {
+         for byte in self.raw.iter().chain(&self.flips) { hasher.write_usize(*byte); }
+         for stretch in &self.stretches { hasher.write_usize(stretch.byte); }
+         self.labels.hash(&mut hasher);
++        self.wraps.hash(&mut hasher);
+         for image in &self.images { hasher.write_usize(image.byte); }
+         hasher.finish()
+     }
+@@ -251,14 +272,14 @@ impl LineView {
+     pub(crate) fn is(&self, text: &str, line: &LineText) -> bool {
+         *line.text == *text && *line.runs == *self.runs && (line.extend, line.newline) == (self.extend, self.newline)
+             && line.faces.len() == self.faces.len() && line.faces.iter().zip(&self.faces).all(|(a, b)| Rc::ptr_eq(a, b))
+-            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels
++            && *line.raw == *self.raw && *line.stretches == *self.stretches && *line.images == *self.images && *line.flips == *self.flips && *line.labels == *self.labels && *line.wraps == *self.wraps
+     }
+ 
+     /// This line, owned, its characters TEXT.
+     pub(crate) fn own(&self, text: &str) -> LineText {
+         let mut line = LineText {
+             text: text.into(), runs: self.runs.as_slice().into(), faces: self.faces.as_slice().into(), raw: self.raw.as_slice().into(),
+-            stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(),
++            stretches: self.stretches.as_slice().into(), images: self.images.as_slice().into(), flips: self.flips.as_slice().into(), labels: self.labels.as_slice().into(), wraps: self.wraps.as_slice().into(),
+             extend: self.extend, newline: self.newline, shows: Box::default(), simple: true, boxed: self.faces.iter().any(|face| face.boxed().is_some()),
+             ghostly: false,
+         };
+@@ -424,6 +445,7 @@ impl<'a> Lines<'a> {
+                 self.label += 1;
+             }
+         }
++        view.read_wraps(&snapshot.wrap_prefixes);
+         while let Some(run) = text.face_runs.get(self.run).filter(|run| run.bytes.start < reach) {
+             view.push_run(run, reach, newline.is_some(), table, faces, fonts)?;
+             if run.bytes.end > reach { break; }
+diff --git a/crates/romacs-layout/src/pane_headers_tests.rs b/crates/romacs-layout/src/pane_headers_tests.rs
+index 94e3a55..d3bfbbd 100644
+--- a/crates/romacs-layout/src/pane_headers_tests.rs
++++ b/crates/romacs-layout/src/pane_headers_tests.rs
+@@ -20,7 +20,7 @@ fn text(utf8: &str) -> TextSlice {
+ }
+ 
+ fn window(id: u64, x: u32) -> PlacedWindowSnapshot {
+-    let snapshot = WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
++    let snapshot = WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+         id, width: 300, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1, text: text("hello"),
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
+diff --git a/crates/romacs-layout/src/query.rs b/crates/romacs-layout/src/query.rs
+index 3c8cb56..8995a44 100644
+--- a/crates/romacs-layout/src/query.rs
++++ b/crates/romacs-layout/src/query.rs
+@@ -128,7 +128,7 @@ impl<'a, 'v> Env<'a, 'v> {
+         let mut table = Table::new(ctx.faces);
+         let default = table.get(0, kept.faces, kept.fonts)?;
+         let metrics0 = default.metrics;
+-        let fast_rows = fast_rows && ctx.vscroll_px == 0 && ctx.line_numbers.is_none()
++        let fast_rows = fast_rows && ctx.vscroll_px == 0 && ctx.line_numbers.is_none() && ctx.wrap_prefixes.is_empty()
+             && !default.binds_ascii() && default.boxed().is_none() && metrics0.2 > 0.0;
+         let numbers_cell = match ctx.line_numbers {
+             Some(numbers) => table.get(numbers.face.0 as usize, kept.faces, kept.fonts)?.metrics.2,
+@@ -179,7 +179,7 @@ impl<'a, 'v> Env<'a, 'v> {
+             let nl = view.newline_after(start, limit);
+             let end = nl.unwrap_or(limit);
+             let whole = nl.is_some() || end == bounds.end;
+-            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers };
++            let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers, wrap_prefixes: self.ctx.wrap_prefixes };
+             return self.make_line(view, kept, span, whole, context);
+         }
+         let mut budget = self.row_budget(context.shift);
+@@ -210,10 +210,10 @@ impl<'a, 'v> Env<'a, 'v> {
+             if nl.is_some() || probe >= limit {
+                 let end = nl.unwrap_or(limit);
+                 let whole = nl.is_some() || end == bounds.end;
+-                let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers };
++                let span = ViewSpan { start, end, has_newline: nl.is_some(), line_numbers: self.ctx.line_numbers, wrap_prefixes: self.ctx.wrap_prefixes };
+                 return self.make_line(view, kept, span, whole, context);
+             }
+-            let span = ViewSpan { start, end: probe, has_newline: false, line_numbers: self.ctx.line_numbers };
++            let span = ViewSpan { start, end: probe, has_newline: false, line_numbers: self.ctx.line_numbers, wrap_prefixes: self.ctx.wrap_prefixes };
+             let text = self.line_view.read_from_view(view, span, &mut self.scratch, &mut self.slices, &mut self.table, kept)?;
+             let line = Rc::new(self.line_view.own(&text));
+             let rise = (self.metrics0.0, self.metrics0.1);
+@@ -570,6 +570,16 @@ fn position_at<'v>(
+     start: usize, goal: Goal,
+ ) -> Result<usize, String> {
+     if env.ctx.width == 0 { return Ok(start); }
++    // A row that continues a line shows its wrap prefix first, which the
++    // line read from START, laid out as a line of its own, does not.
++    let goal = match goal {
++        Goal::Text(x) if line_start(view, start) != start => {
++            let prefixes = env.ctx.wrap_prefixes;
++            let columns = prefixes.partition_point(|prefix| prefix.0 <= line_start(view, start)).checked_sub(1).map_or(0, |at| prefixes[at].1);
++            Goal::Text(x - f32::from(columns) * env.metrics0.2)
++        }
++        goal => goal,
++    };
+     let handle = env.read_line(view, kept, start, view.bounds().end, false, None)?;
+     Ok(handle.row(0, kept).map_or(start, |row| handle.start + handle.goal(&row, goal, kept)))
+ }
+@@ -1001,7 +1011,7 @@ mod tests {
+             WindowCtx {
+                 window_id: 1, width, body_height, vscroll_px: 0, hscroll, wrap, tab_width: 8,
+                 left_fringe: 8, right_fringe: 8, line_glyphs: [None; 2],
+-                line_numbers: self.line_numbers.as_ref(), faces: &self.faces, point_byte: None,
++                line_numbers: self.line_numbers.as_ref(), wrap_prefixes: &[], faces: &self.faces, point_byte: None,
+                 font_selection: FontSelectionState::default(), font_alternatives: &self.alts,
+                 fontsets: &self.fontsets, no_font: &self.no_font,
+             }
+diff --git a/crates/romacs-layout/src/rows.rs b/crates/romacs-layout/src/rows.rs
+index baa51e4..eb84367 100644
+--- a/crates/romacs-layout/src/rows.rs
++++ b/crates/romacs-layout/src/rows.rs
+@@ -112,6 +112,7 @@ fn first_difference(a: &LineText, b: &LineText) -> usize {
+         let first = |line: &LineText| line.runs.iter().find(|run| run.slot as usize >= same).map_or(usize::MAX, |run| run.start);
+         at = at.min(first(a)).min(first(b));
+     }
++    if a.wraps != b.wraps { return 0; }
+     at.min(first_listed(&a.raw, &b.raw, |&byte| byte)).min(first_listed(&a.flips, &b.flips, |&byte| byte))
+         .min(first_listed(&a.labels, &b.labels, |label| label.0))
+         .min(first_listed(&a.stretches, &b.stretches, |s| s.byte)).min(first_listed(&a.images, &b.images, |i| i.byte))
+@@ -133,7 +134,7 @@ fn tail<T>(list: &[T], from: usize, byte: impl Fn(&T) -> usize) -> &[T] { &list[
+ /// reads there, the line's end included; none when their ends differ.
+ /// Never before FROM, where they first differ.
+ fn common_end(old: &LineText, new: &LineText, from: usize) -> Option<usize> {
+-    if (old.extend, old.newline) != (new.extend, new.newline) || old.faces.len() != new.faces.len()
++    if (old.extend, old.newline) != (new.extend, new.newline) || old.faces.len() != new.faces.len() || old.wraps != new.wraps
+         || !old.faces.iter().zip(new.faces.iter()).all(|(a, b)| Rc::ptr_eq(a, b)) { return None; }
+     let room = old.text.len().min(new.text.len()) - from;
+     let common = common_suffix(&old.text.as_bytes()[old.text.len() - room..], &new.text.as_bytes()[new.text.len() - room..]);
+diff --git a/crates/romacs-layout/src/wrap.rs b/crates/romacs-layout/src/wrap.rs
+index 7935ec2..d00889a 100644
+--- a/crates/romacs-layout/src/wrap.rs
++++ b/crates/romacs-layout/src/wrap.rs
+@@ -69,11 +69,14 @@ pub(crate) struct Ahead {
+     next: Option<usize>,
+     done: bool,
+     box_open: bool,
++    /// The break it found is a wrap point, not a glyph that did not fit:
++    /// GNU shows no continuation glyph on such a row.
++    at_wrap_point: bool,
+ }
+ 
+ impl Ahead {
+     /// At a line's start.
+-    pub(crate) const START: Ahead = Ahead { row: 0, continued: 0.0, next: None, done: false, box_open: false };
++    pub(crate) const START: Ahead = Ahead { row: 0, continued: 0.0, next: None, done: false, box_open: false, at_wrap_point: false };
+ 
+     /// This state in a line whose bytes from the row's start on moved as
+     /// SHIFT says. Only word wrap moves the look-ahead off its start; a
+@@ -312,13 +315,27 @@ impl Walk<'_> {
+     }
+ 
+     /// The gutter of a row of the line that starts at BYTE: the line's,
+-    /// or a label's inside it at or before BYTE.
++    /// or a label's inside it at or before BYTE; then, for a row that
++    /// continues a line, its `wrap-prefix'.
+     pub(crate) fn x0_at(&self, byte: usize) -> f32 {
+         let labels = &self.line.labels;
+-        if labels.is_empty() { return self.context.x0; }
+-        match labels.partition_point(|label| label.0 <= byte).checked_sub(1) {
+-            Some(at) => f32::from(labels[at].1) * self.context.number_cell,
+-            None => self.context.x0,
++        let gutter = if labels.is_empty() { self.context.x0 } else {
++            match labels.partition_point(|label| label.0 <= byte).checked_sub(1) {
++                Some(at) => f32::from(labels[at].1) * self.context.number_cell,
++                None => self.context.x0,
++            }
++        };
++        gutter + self.wrap_indent(byte)
++    }
++
++    /// The width of the `wrap-prefix' a row starting at BYTE shows: none
++    /// for a row that starts a buffer line.
++    fn wrap_indent(&self, byte: usize) -> f32 {
++        let wraps = &self.line.wraps;
++        if byte == 0 || wraps.is_empty() { return 0.0; }
++        match wraps.partition_point(|wrap| wrap.0 <= byte).checked_sub(1).map(|at| wraps[at]) {
++            Some((start, columns)) if start < byte => f32::from(columns) * self.line.faces[0].metrics.2,
++            _ => 0.0,
+         }
+     }
+ 
+@@ -451,6 +468,7 @@ impl Walk<'_> {
+             if hpos > 0 && x + advance > context.last_x && !matches!(shown, Shown::Inside) {
+                 let (at, x, open) = wrap_at.unwrap_or((byte, if matches!(shown, Shown::Tab) { context.last_x } else { x }, before));
+                 ahead.box_open = open;
++                ahead.at_wrap_point = wrap_at.is_some();
+                 (ahead.row, ahead.continued) = (at, ahead.continued + x);
+                 return Some(at);
+             }
+@@ -577,7 +595,7 @@ impl Walk<'_> {
+                            else { !truncate && s.hpos > 0 && s.x + advance_px > last_x && !matches!(shown, Shown::Inside) };
+             if breaking {
+                 if drawing {
+-                    if context.glyphs_mark && below(default.1) && let Some(ops) = ask.ops.as_deref_mut() { ops.push(self.glyph(context.special, s.x)); }
++                    if context.glyphs_mark && !(word && s.ahead.at_wrap_point) && below(default.1) && let Some(ops) = ask.ops.as_deref_mut() { ops.push(self.glyph(context.special, s.x)); }
+                     // The character starts the next row, from the state
+                     // before it.
+                     end = byte;
+diff --git a/crates/romacs-layout/tests/cells.rs b/crates/romacs-layout/tests/cells.rs
+index 759b78b..b4a5af0 100644
+--- a/crates/romacs-layout/tests/cells.rs
++++ b/crates/romacs-layout/tests/cells.rs
+@@ -15,7 +15,7 @@ impl Columns for Rule {
+ /// TEXT in a window ten cells wide, its rows' starts.
+ fn rows(engine: &mut romacs_layout::LayoutEngine, text: &str, rule: &Rule) -> Vec<(usize, f32, f32)> {
+     let face = Face { decor: Decor::default(), foreground: [255; 3], background: [0; 3], family: "no such family".into(), pixel_size: 16.0, weight: 400, italic: false, width: 5 };
+-    let snapshot = WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
++    let snapshot = WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+         id: 1, width: 10, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1,
+         text: TextSlice { extends: vec![], utf8: text.into(), face_runs: vec![], raw: vec![] },
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+diff --git a/crates/romacs-layout/tests/cursor.rs b/crates/romacs-layout/tests/cursor.rs
+index e7cbc2b..dda68a9 100644
+--- a/crates/romacs-layout/tests/cursor.rs
++++ b/crates/romacs-layout/tests/cursor.rs
+@@ -82,7 +82,7 @@ fn cursor_type_kinds_are_the_published_cursor_styles() {
+ fn unused_faces_do_not_multiply_unicode_bindings() {
+     let vm = Vm::new();
+     let face = vm.display_default_face().unwrap();
+-    let snapshot = romacs_layout_input::WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    let snapshot = romacs_layout_input::WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 1, width: 800, height: 400, start_byte: 0, point_byte: 0, buffer_version: 1,
+         text: romacs_layout_input::TextSlice { extends: vec![], utf8: "Καλημέρα Жизнь".into(), face_runs: vec![], raw: vec![] },
+         mode_line: None, mode_line_face: romacs_layout_input::FaceHandle(0), header_line: None, header_line_face: romacs_layout_input::FaceHandle(0), vscroll_px: 0, hscroll: Default::default(), tab_width: 8, wrap: Default::default(), cursor_off: false, cursor: Default::default(), stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, chrome: Default::default(),
+diff --git a/crates/romacs-layout/tests/emoji.rs b/crates/romacs-layout/tests/emoji.rs
+index be6faac..942251e 100644
+--- a/crates/romacs-layout/tests/emoji.rs
++++ b/crates/romacs-layout/tests/emoji.rs
+@@ -20,7 +20,7 @@ fn lay_out(text: &str, point_byte: usize) -> FrameGlyphBuffer {
+ }
+ 
+ fn lay_out_in(text: TextSlice, point_byte: usize, width: u32, faces: Vec<Face>) -> FrameGlyphBuffer {
+-    let window = WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None, id: 1, width, height: 100, start_byte: 0, point_byte, buffer_version: 1,
++    let window = WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None, id: 1, width, height: 100, start_byte: 0, point_byte, buffer_version: 1,
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0), vscroll_px: 0, hscroll: Default::default(),
+         tab_width: 8, wrap: Default::default(), cursor_off: false, cursor: Default::default(), stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None, chrome: Default::default(),
+         text, faces };
+diff --git a/crates/romacs-layout/tests/fringe.rs b/crates/romacs-layout/tests/fringe.rs
+index 9a21249..84f3656 100644
+--- a/crates/romacs-layout/tests/fringe.rs
++++ b/crates/romacs-layout/tests/fringe.rs
+@@ -20,7 +20,7 @@ fn window(text: &str, wrap: LineWrap) -> WindowSnapshot {
+         continuation: [Some(bitmap(7)), Some(bitmap(8))],
+         ..Indicators::default()
+     };
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 1, width: 100, height: 200, start_byte: 0, point_byte: 0, buffer_version: 1,
+         text: TextSlice { extends: vec![], utf8: text.into(), face_runs: vec![], raw: vec![] },
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+diff --git a/crates/romacs-layout/tests/glyphless.rs b/crates/romacs-layout/tests/glyphless.rs
+index 31d2299..94aaf8a 100644
+--- a/crates/romacs-layout/tests/glyphless.rs
++++ b/crates/romacs-layout/tests/glyphless.rs
+@@ -17,7 +17,7 @@ fn slice(text: &str) -> TextSlice {
+ }
+ 
+ fn window(text: &str, faces: Vec<Face>) -> WindowSnapshot {
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None, id: 1, width: 400, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None, id: 1, width: 400, height: 100, start_byte: 0, point_byte: 0, buffer_version: 1,
+         mode_line: Some(slice(&format!("m{NONE}l"))), mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+         vscroll_px: 0, hscroll: Default::default(), tab_width: 8, wrap: Default::default(), cursor_off: false, cursor: Default::default(), stretches: vec![], images: vec![], wrap_flips: vec![],
+         line_numbers: None, chrome: Default::default(), text: slice(text), faces }
+diff --git a/crates/romacs-layout/tests/hscroll.rs b/crates/romacs-layout/tests/hscroll.rs
+index 9a9ccc6..7ad564b 100644
+--- a/crates/romacs-layout/tests/hscroll.rs
++++ b/crates/romacs-layout/tests/hscroll.rs
+@@ -19,7 +19,7 @@ fn window(text: &str, point: usize, (hscroll, point_row): (u32, u32), fringes: b
+     let bitmap = |number| FringeBitmap { number, bits: vec![0x1800; 8], width: 8, align: BitmapAlign::Center, period: 0, face: FaceHandle(0) };
+     let indicators = Indicators { truncation: [Some(bitmap(3)), Some(bitmap(4))], ..Indicators::default() };
+     let px = |cells: u32| cells * cell() as u32;
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 1, width: px(10), height: 200, start_byte: 0, point_byte: point, buffer_version: 1,
+         text: TextSlice { extends: vec![], utf8: text.into(), face_runs: vec![], raw: vec![] },
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+diff --git a/crates/romacs-layout/tests/ink.rs b/crates/romacs-layout/tests/ink.rs
+index b326645..7bb9da0 100644
+--- a/crates/romacs-layout/tests/ink.rs
++++ b/crates/romacs-layout/tests/ink.rs
+@@ -11,7 +11,7 @@ fn face() -> Face {
+ 
+ /// Window ID showing TEXT 100 pixels wide, with FRINGES on both sides.
+ fn window(id: u64, text: &str, fringes: u32) -> WindowSnapshot {
+-    WindowSnapshot { underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None,
+         id, width: 100, height: 60, start_byte: 0, point_byte: 0, buffer_version: 1,
+         text: TextSlice { extends: vec![], utf8: text.into(), face_runs: vec![], raw: vec![] },
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+diff --git a/crates/romacs-layout/tests/layout.rs b/crates/romacs-layout/tests/layout.rs
+index 9f84530..186cc06 100644
+--- a/crates/romacs-layout/tests/layout.rs
++++ b/crates/romacs-layout/tests/layout.rs
+@@ -1,7 +1,7 @@
+ use romacs_display_protocol::{Color, FrameGlyph};
+ use romacs_layout_input::{Face, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
+ fn scene() -> WindowSnapshot {
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 1,
+         width: 400,
+         height: 300,
+diff --git a/crates/romacs-layout/tests/mode_line.rs b/crates/romacs-layout/tests/mode_line.rs
+index 08e2654..74a31b0 100644
+--- a/crates/romacs-layout/tests/mode_line.rs
++++ b/crates/romacs-layout/tests/mode_line.rs
+@@ -2,7 +2,7 @@ use romacs_display_protocol::{Color, FrameGlyph, GlyphRowRole};
+ use romacs_layout_input::{Face, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
+ 
+ fn scene() -> WindowSnapshot {
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 1,
+         width: 100,
+         height: 60,
+diff --git a/crates/romacs-layout/tests/text_animation.rs b/crates/romacs-layout/tests/text_animation.rs
+index 4a2d4ec..cf2b6f4 100644
+--- a/crates/romacs-layout/tests/text_animation.rs
++++ b/crates/romacs-layout/tests/text_animation.rs
+@@ -7,7 +7,7 @@ use romacs_layout_input::{Face, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
+ 
+ fn window(text: &str, face_runs: Vec<FaceRun>) -> WindowSnapshot {
+     let face = |foreground| Face { decor: Default::default(), foreground, background: [0; 3], family: "Liberation Mono".into(), pixel_size: 20.0, weight: 400, italic: false, width: 5 };
+-    WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++    WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+         id: 7, width: 600, height: 400, start_byte: 0, point_byte: 0, buffer_version: 1,
+         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
+         vscroll_px: 0, hscroll: Default::default(), tab_width: 8, wrap: Default::default(), cursor_off: true, cursor: Default::default(), stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers: None,
+diff --git a/crates/romacs-layout/tests/window_tree.rs b/crates/romacs-layout/tests/window_tree.rs
+index c1d3240..4df3eb7 100644
+--- a/crates/romacs-layout/tests/window_tree.rs
++++ b/crates/romacs-layout/tests/window_tree.rs
+@@ -49,7 +49,7 @@ fn frame_layout_consumes_real_vm_window_tree() {
+ #[test]
+ fn invalid_window_placement_is_rejected_not_drawn() {
+     fn snap(id: u64, w: u32, h: u32, face: &romacs_layout_input::Face) -> romacs_layout_input::WindowSnapshot {
+-        romacs_layout_input::WindowSnapshot { underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
++        romacs_layout_input::WindowSnapshot { wrap_prefixes: vec![], underline_rules: Default::default(), band_stretches: Default::default(), header_line_rule: None,
+             id, width: w, height: h, start_byte: 0, point_byte: 0, buffer_version: 0,
+             text: romacs_layout_input::TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] },
+             mode_line: None, mode_line_face: romacs_layout_input::FaceHandle(0), header_line: None, header_line_face: romacs_layout_input::FaceHandle(0),
+diff --git a/crates/romacs-vm/src/display/options.rs b/crates/romacs-vm/src/display/options.rs
+index 16a765e..68742ae 100644
+--- a/crates/romacs-vm/src/display/options.rs
++++ b/crates/romacs-vm/src/display/options.rs
+@@ -427,7 +427,8 @@ impl Vm {
+             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
+             cursor_off: false, cursor: Default::default(),
+             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
+-            wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome,
++            wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(),
++            wrap_prefixes: std::mem::take(&mut shown.wrap_prefixes), chrome,
+         };
+         if self.font_alternatives_moved() { self.font_alternative_state()?; }
+         let frame = romacs_layout_input::FrameSnapshot {
+diff --git a/crates/romacs-vm/src/display/publish.rs b/crates/romacs-vm/src/display/publish.rs
+index e46c8b2..50219c1 100644
+--- a/crates/romacs-vm/src/display/publish.rs
++++ b/crates/romacs-vm/src/display/publish.rs
+@@ -367,7 +367,7 @@ impl Vm {
+         let window = self.var(root);
+         let w = self.window(window)?;
+         let (id, buffer) = (w.id, w.buffer);
+-        let ShownText { text: TextSlice { utf8, face_runs, raw, extends }, start_byte, point_byte, faces, base, range: _, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, line_numbers, marks } = shown;
++        let ShownText { text: TextSlice { utf8, face_runs, raw, extends }, start_byte, point_byte, faces, base, range: _, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, wrap_prefixes, line_numbers, marks } = shown;
+         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
+         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
+         // Before FACES is published: what it asks for is realised as it asks.
+@@ -387,7 +387,7 @@ impl Vm {
+             wrap: self.window_line_wrap(window, buffer)?,
+             cursor_off: self.window(window)?.cursor_off,
+             cursor: self.window_cursor_kinds(window, buffer)?,
+-            stretches, images, wrap_flips, line_numbers, chrome,
++            stretches, images, wrap_flips, line_numbers, wrap_prefixes, chrome,
+             underline_rules: self.buffer_underline_rules(buffer),
+             band_stretches, header_line_rule,
+         };
+diff --git a/crates/romacs-vm/src/display/shown_text.rs b/crates/romacs-vm/src/display/shown_text.rs
+index f462112..096c8de 100644
+--- a/crates/romacs-vm/src/display/shown_text.rs
++++ b/crates/romacs-vm/src/display/shown_text.rs
+@@ -40,6 +40,8 @@ pub(crate) struct ShownText {
+     pub(super) images: Vec<romacs_layout_input::InlineImage>,
+     pub(super) wrap_flips: Vec<u32>,
+     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
++    /// `WindowSnapshot::wrap_prefixes'.
++    pub(crate) wrap_prefixes: Vec<(usize, u16)>,
+     /// Which of its kept walk's marks TEXT's elements are, when one is kept
+     /// (`shown_rows::Walk::published`).
+     pub(super) marks: Option<shown_rows::Published>,
+diff --git a/crates/romacs-vm/src/layout_view.rs b/crates/romacs-vm/src/layout_view.rs
+index 44dc0e8..ccecc31 100644
+--- a/crates/romacs-vm/src/layout_view.rs
++++ b/crates/romacs-vm/src/layout_view.rs
+@@ -343,7 +343,7 @@ impl Vm {
+         let ctx = WindowCtx {
+             window_id, width: opts.width.unwrap_or(width), body_height: opts.body_height.unwrap_or(px_f32(height)),
+             vscroll_px: opts.vscroll_px.unwrap_or(vscroll), hscroll, wrap, tab_width, left_fringe, right_fringe,
+-            line_glyphs, line_numbers: shown.and_then(ShownText::line_numbers), faces, point_byte: opts.point_byte,
++            line_glyphs, line_numbers: shown.and_then(ShownText::line_numbers), wrap_prefixes: shown.map_or(&[], |s| s.wrap_prefixes.as_slice()), faces, point_byte: opts.point_byte,
+             font_selection: self.display_state.font_selection_order,
+             font_alternatives: &self.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
+         };
+@@ -403,7 +403,7 @@ impl Vm {
+             vscroll_px: snapshot.vscroll_px, hscroll: snapshot.hscroll, wrap: snapshot.wrap,
+             tab_width: snapshot.tab_width, left_fringe: snapshot.chrome.left_fringe,
+             right_fringe: snapshot.chrome.right_fringe, line_glyphs: snapshot.chrome.line_glyphs,
+-            line_numbers: snapshot.line_numbers.as_ref(), faces: &snapshot.faces,
++            line_numbers: snapshot.line_numbers.as_ref(), wrap_prefixes: &snapshot.wrap_prefixes, faces: &snapshot.faces,
+             point_byte: Some(snapshot.point_byte), font_selection: self.display_state.font_selection_order,
+             font_alternatives: &self.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
+         };
+diff --git a/crates/romacs-vm/src/motion.rs b/crates/romacs-vm/src/motion.rs
+index 2d43c3d..4ff328f 100644
+--- a/crates/romacs-vm/src/motion.rs
++++ b/crates/romacs-vm/src/motion.rs
+@@ -135,12 +135,17 @@ impl Vm {
+         Ok(to)
+     }
+ 
++    /// The byte GOAL_X is at in the row of WINDOW starting at FROM. A row
++    /// that continues a line is published from the line's start, so that
++    /// the layout counts its wrap prefix.
+     fn shown_row_goal(&mut self, window: Value, buffer: Value, from: usize, goal_x: f32) -> Result<Option<usize>> {
+         let zv = self.shown_text(buffer)?.accessible().end.0;
+         let to = self.shown_text(buffer)?.newline_after(from, zv).map_or(zv, |nl| nl + 1);
+         let to = self.visible_line_end(window, buffer, to, zv)?;
+-        let shown = self.window_text_kept(window, 0, Some(from..to), true, None)?;
+-        let Some(Reply::PositionAt(byte)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start: 0, goal: Goal::Text(goal_x) })? else { return Ok(None) };
++        let line = self.visible_line_start(window, buffer, from)?.min(from);
++        let shown = self.window_text_kept(window, 0, Some(line..to), true, None)?;
++        let row_start = shown.display_byte(from);
++        let Some(Reply::PositionAt(byte)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start, goal: Goal::Text(goal_x) })? else { return Ok(None) };
+         Ok(Some(shown.buffer_byte(byte)))
+     }
+ 
+diff --git a/crates/romacs-vm/src/prim.rs b/crates/romacs-vm/src/prim.rs
+index 9333a26..a161d80 100644
+--- a/crates/romacs-vm/src/prim.rs
++++ b/crates/romacs-vm/src/prim.rs
+@@ -2343,6 +2343,12 @@ pub(crate) fn window_text_shows_glyphs(vm: &mut Vm, window: Value, from: usize,
+     Leaf::new(vm).window_text_shows_glyphs(window, from, to)
+ }
+ 
++/// The columns PREFIX, a `wrap-prefix' or `line-prefix' value, takes
++/// (`Leaf::prefix_columns`).
++pub(crate) fn prefix_columns(vm: &mut Vm, prefix: Value) -> std::result::Result<usize, Fault> {
++    Leaf::new(vm).prefix_columns(prefix)
++}
++
+ /// The line numbers WINDOW shows from position FIRST (`Leaf::window_line_numbers`).
+ pub(crate) fn window_line_numbers(vm: &mut Vm, window: Value, first: i64) -> std::result::Result<Option<LineLabels>, Fault> {
+     Leaf::new(vm).window_line_numbers(window, first)
+diff --git a/crates/romacs-vm/src/prim/leaf/width.rs b/crates/romacs-vm/src/prim/leaf/width.rs
+index 14f819e..274db5b 100644
+--- a/crates/romacs-vm/src/prim/leaf/width.rs
++++ b/crates/romacs-vm/src/prim/leaf/width.rs
+@@ -51,6 +51,26 @@ impl Leaf<'_> {
+         let rule = self.vm.width_rule().map_err(Fault::Error)?;
+         Value::integer(self.char_width_in(c, display, &rule)?).map_err(Fault::Error)
+     }
++    /// The columns PREFIX, a `wrap-prefix' or `line-prefix' value, takes:
++    /// a string's width, a `(space :width N)' or `(space :align-to N)'
++    /// spec's N columns; nothing else.
++    pub(crate) fn prefix_columns(&mut self, prefix: Value) -> std::result::Result<usize, Fault> {
++        if let Some(view) = self.vm.str_view(prefix) {
++            let chars = view.chars;
++            return Ok(self.uncomposed_width(prefix, 0, chars)?.integer_value().unwrap_or(0).max(0) as usize);
++        }
++        let Some((head, mut rest)) = self.vm.cons_pair_if(prefix) else { return Ok(0) };
++        if head != self.intern("space") { return Ok(0); }
++        let (width, align) = (self.intern(":width"), self.intern(":align-to"));
++        while let Some((key, tail)) = self.vm.cons_pair_if(rest) {
++            let Some((value, tail)) = self.vm.cons_pair_if(tail) else { break };
++            if (key == width || key == align) && let Some(n) = self.number_value(value) {
++                return Ok(n.max(0.0).round() as usize);
++            }
++            rest = tail;
++        }
++        Ok(0)
++    }
+     /// lisp_string_width over characters FROM..TO. A unibyte string's
+     /// characters are its bytes, as GNU reads them.
+     pub(crate) fn string_width(&mut self, string: Value, from: usize, to: usize) -> super::super::Out {
+diff --git a/crates/romacs-vm/src/shown_rows.rs b/crates/romacs-vm/src/shown_rows.rs
+index e475f2d..c8cd2ec 100644
+--- a/crates/romacs-vm/src/shown_rows.rs
++++ b/crates/romacs-vm/src/shown_rows.rs
+@@ -544,6 +544,29 @@ impl Vm {
+         Ok(walk)
+     }
+ 
++    /// The `wrap-prefix' widths of WINDOW's lines of BUFFER starting at
++    /// STARTS, (display byte, buffer byte) pairs in order: where the width
++    /// changes, from none (`WindowSnapshot::wrap_prefixes`). Read at each
++    /// line's start, from its text and overlays, else the variable.
++    fn wrap_prefixes(&mut self, window: Value, buffer: Value, starts: &[(usize, usize)]) -> Result<Vec<(usize, u16)>> {
++        let Some(&slot) = self.names.get("wrap-prefix") else { return Ok(vec![]) };
++        let symbol = Value::reference(slot + 1, 7);
++        let variable = self.buffer_variable(buffer, "wrap-prefix").ok().filter(|v| !matches!(*v, Value::NIL | Value::UNBOUND)).unwrap_or(Value::NIL);
++        let len = self.shown_text(buffer).map_or(0, |b| b.len_bytes());
++        let (mut out, mut last, mut widths) = (vec![], 0u16, Vec::<(Value, u16)>::new());
++        for &(display, byte) in starts {
++            let mut prefix = if byte < len { self.char_property_at_byte(buffer, byte, symbol, Some(window))?.0 } else { Value::NIL };
++            if prefix == Value::NIL { prefix = variable; }
++            let columns = if prefix == Value::NIL { 0 } else if let Some(&(_, known)) = widths.iter().find(|(v, _)| *v == prefix) { known } else {
++                let columns = u16::try_from(crate::prim::prefix_columns(self, prefix).map_err(|e| match e { crate::prim::Fault::Error(message) => message, _ => "wrap-prefix: not a width".into() })?).unwrap_or(u16::MAX);
++                widths.push((prefix, columns));
++                columns
++            };
++            if columns != last { out.push((display, columns)); last = columns; }
++        }
++        Ok(out)
++    }
++
+     /// The text QUESTION asks of WALK, a walk of WINDOW's rows through
+     /// its end, in the form a snapshot publishes.
+     pub(super) fn shown_from(&mut self, window: Value, walk: &Walk, question: Question) -> Result<ShownText> {
+@@ -569,8 +592,10 @@ impl Vm {
+             let start_byte = question.start_byte.clamp(question.shown.start, question.shown.end) - base;
+             // Point outside the published bytes is not shown: no glyph is at it.
+             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
++            let starts: Vec<_> = std::iter::once(0).chain(text.utf8.match_indices('\n').map(|(at, _)| at + 1)).filter(|&at| at < len).map(|at| (at, base + at)).collect();
++            let wrap_prefixes = self.wrap_prefixes(window, buffer, &starts)?;
+             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
+-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers, marks: None });
++                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], line_numbers, wrap_prefixes, marks: None });
+         }
+         let marks = &walk.marks[first..last];
+         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
+@@ -591,8 +616,9 @@ impl Vm {
+             let published = faces.published(ft);
+             self.relative_stretches(relative, published, &mut stretches)?;
+         }
++        let wrap_prefixes = self.wrap_prefixes(window, buffer, &within(&walk.starts, from, end, |s| s.0, |s, at| (at, s.1)))?;
+         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
+-            segments: Some(segments), stretches, images, wrap_flips, line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }) })
++            segments: Some(segments), stretches, images, wrap_flips, line_numbers, wrap_prefixes, marks: walk.key.is_some().then_some(Published { first, last, from }) })
+     }
+ }
+ 
+diff --git a/crates/romacs-vm/src/locale_info.rs b/crates/romacs-vm/src/locale_info.rs
+index 7b046c5..916df09 100644
+--- a/crates/romacs-vm/src/locale_info.rs
++++ b/crates/romacs-vm/src/locale_info.rs
+@@ -48,7 +48,7 @@ pub(crate) fn collate(a: &[u32], b: &[u32], locale: Option<&std::ffi::CStr>, ign
+         format!("Invalid locale {}: {}", name.to_string_lossy(), crate::prim::strerror(err.raw_os_error().unwrap_or(0)))
+     })?;
+     let wide = |s: &[u32]| -> Vec<libc::wchar_t> {
+-        s.iter().map(|&c| if ignore_case { loc.lower(c) } else { c }.cast_signed()).chain([0]).collect()
++        s.iter().map(|&c| if ignore_case { loc.lower(c) } else { c } as libc::wchar_t).chain([0]).collect()
+     };
+     loc.collate(&wide(a), &wide(b))
+         .map(|res| res.cmp(&0))
+diff --git a/crates/romacs-vm/src/loader.rs b/crates/romacs-vm/src/loader.rs
+index 8a155b5..df036cb 100644
+--- a/crates/romacs-vm/src/loader.rs
++++ b/crates/romacs-vm/src/loader.rs
+@@ -25,6 +25,7 @@ pub(super) struct LoadActive {
+     in_artifact: usize,
+     regimes: Vec<SourceRegime>,
+     file_specials: Vec<LocalSpecials>,
++    reading: Vec<(Vec<u8>, usize)>,
+ }
+ #[derive(Default, romacs_snapshot::Snapshot)]
+ pub(super) struct Loader {
+@@ -52,6 +53,10 @@ pub(super) struct Loader {
+     regimes: Vec<SourceRegime>,
+     /// The outer file's `(defvar X)`s, saved by each load in progress.
+     file_specials: Vec<LocalSpecials>,
++    /// Each source load in progress, innermost last: its file's bytes and
++    /// where its reading stands, the stream GNU binds `standard-input` to
++    /// (lread.c readevalloop), so a `read` of nil there takes the next form.
++    reading: Vec<(Vec<u8>, usize)>,
+     /// The last compiled load's local specials memo, with the slots its
+     /// names resolve to: another load's units start a memo of their own.
+     pub(super) specials: Option<(Arc<Vec<usize>>, crate::function_codec::SpecialsMemo)>,
+@@ -64,6 +69,7 @@ impl Loader {
+             in_artifact: std::mem::take(&mut self.in_artifact),
+             regimes: std::mem::take(&mut self.regimes),
+             file_specials: std::mem::take(&mut self.file_specials),
++            reading: std::mem::take(&mut self.reading),
+         }
+     }
+ 
+@@ -73,6 +79,17 @@ impl Loader {
+         self.in_artifact = active.in_artifact;
+         self.regimes = active.regimes;
+         self.file_specials = active.file_specials;
++        self.reading = active.reading;
++    }
++
++    /// The innermost source load's unread bytes and where they start.
++    pub(crate) fn load_stream(&self) -> Option<(Vec<u8>, usize)> {
++        self.reading.last().map(|(source, at)| (source[*at..].to_vec(), *at))
++    }
++
++    /// Move the innermost source load's reading to byte AT.
++    pub(crate) fn load_stream_read_to(&mut self, at: usize) {
++        if let Some(reading) = self.reading.last_mut() { reading.1 = at }
+     }
+ 
+     /// PATH's index in `files`, added at the end when new.
+@@ -903,8 +920,9 @@ fn load_file<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, compil
+ /// (VM2-LEXBIND1), elsewhere under its default t; then its
+ /// `lread--unescaped-character-literals`, then `load-with-code-conversion`'s
+ /// `load-in-progress` (held over the after-load forms) and file names, then
+-/// readevalloop's. GNU's bindings of the reading buffer (`standard-input`,
+-/// `eval-buffer-list`) have no counterpart: VM2 reads the file's bytes.
++/// readevalloop's. GNU's binding of `standard-input` to the file is
++/// `Loader::reading`, which a `read` of nil reads from; `eval-buffer-list`
++/// has no counterpart: VM2 reads the file's bytes.
+ fn load_source<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, (named, path): (&str, &Path), (source, explicit): (&[u8], bool), values: &RootFrame, out: Out<'_>) -> Result<()> {
+     file_shorthands(m, gc.by_ref(), source, (values, LOAD_SHORTHANDS))?;
+     let (outer, history_slot) = m.leaf((), |vm, ()| (vm.mutator.dynamic.len(), vm.slot("current-load-list")));
+@@ -955,8 +973,15 @@ pub(crate) fn lexical_cookie(source: &[u8]) -> bool {
+         .chars().take_while(|c| !c.is_whitespace() && *c != ';').collect();
+     value != "nil"
+ }
+-/// Read and evaluate SOURCE's forms, the last one's value going to OUT.
++/// Read and evaluate SOURCE's forms, the last one's value going to OUT,
++/// SOURCE being the load's stream meanwhile (`Loader::reading`).
+ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, source: &[u8], history_slot: usize, out: Out<'_>) -> Result<()> {
++    m.leaf(source, |vm, source| vm.loader.reading.push((source.to_vec(), 0)));
++    let result = eval_stream_forms(m, gc.by_ref(), path, source, history_slot, out);
++    m.leaf((), |vm, ()| { vm.loader.reading.pop(); });
++    result
++}
++fn eval_stream_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path, source: &[u8], history_slot: usize, out: Out<'_>) -> Result<()> {
+     let step_file = m.leaf(path, |vm, path| vm.loader.file_index(path));
+     let mut at = 0;
+     let mut ordinal = 0;
+@@ -985,6 +1010,7 @@ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path,
+             file: path.to_string_lossy().into_owned(), line,
+             head: form_source().trim_start().lines().next().unwrap_or("").chars().take(80).collect(),
+         });
++        m.leaf(at + used, |vm, end| vm.loader.load_stream_read_to(end));
+         let evaluated = eval_toplevel(m, gc.by_ref(), (&form, 0), true, 0, out);
+         m.leaf(form, Vm::drop_frame);
+         let evaluated = m.leaf(evaluated, Vm::world_form_finished);
+@@ -1003,7 +1029,7 @@ fn eval_file_forms<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, path: &Path,
+                 ));
+             }
+         }
+-        at += used;
++        at = m.leaf((), |vm, ()| vm.loader.reading.last().map(|reading| reading.1)).unwrap_or(at + used);
+     }
+     m.leaf(history_slot, |vm, history_slot| {
+         vm.loader.completed_files += 1;
+diff --git a/crates/romacs-vm/src/prims/read.rs b/crates/romacs-vm/src/prims/read.rs
+index 5503dad..ac55b81 100644
+--- a/crates/romacs-vm/src/prims/read.rs
++++ b/crates/romacs-vm/src/prims/read.rs
+@@ -47,6 +47,12 @@ fn from_string(call: ReadCall<'_, '_, '_, '_>) -> bool {
+ /// under the engine's permission; with LOCATE, its symbols with position.
+ fn from_stream(call: ReadCall<'_, '_, '_, '_>, locate: bool) -> bool {
+     let ReadCall { m, gc, start, argc, out } = call;
++    if let Some((rest, at)) = m.leaf((start, argc), |vm, (start, argc)| {
++        let stream = if argc > 0 { vm.mutator.stack[start] } else { Value::NIL };
++        (stream == Value::NIL && Leaf::new(vm).read_stream(stream).is_err()).then(|| vm.loader.load_stream()).flatten()
++    }) {
++        return from_load(m, gc, &rest, at, out);
++    }
+     let Some(root) = m.leaf((start, argc, out), |vm, (start, argc, out)| {
+         let stream = if argc > 0 { vm.mutator.stack[start] } else { Value::NIL };
+         match Leaf::new(vm).read_stream(stream) {
+@@ -67,3 +73,20 @@ fn from_stream(call: ReadCall<'_, '_, '_, '_>, locate: bool) -> bool {
+         land(vm, out, outcome)
+     })
+ }
++
++/// `read' of nil in a source load, where GNU's `standard-input' is the file
++/// (lread.c readevalloop): the form at byte AT of the file, whose unread
++/// bytes are REST; the load goes on after it.
++fn from_load<'b>(m: &mut crate::brand::Mx<'_, 'b, crate::Vm>, gc: crate::brand::Gc<'_, 'b>, rest: &[u8], at: usize, out: &crate::gc::RootFrame) -> bool {
++    crate::reader::read_next(m, gc, rest, (out, at), |vm, (out, at), read| {
++        let outcome = match read {
++            Ok(Some((value, _, used))) => {
++                vm.loader.load_stream_read_to(at + used);
++                Ok(value)
++            }
++            Ok(None) => Err(crate::prim::Fault::EndOfFile),
++            Err((message, _)) => Err(crate::prim::Fault::ReadSyntax(message)),
++        };
++        land(vm, out, outcome)
++    })
++}
+diff --git a/crates/romacs-vm/src/subprocess.rs b/crates/romacs-vm/src/subprocess.rs
+index 8f9e55c..6664266 100644
+--- a/crates/romacs-vm/src/subprocess.rs
++++ b/crates/romacs-vm/src/subprocess.rs
+@@ -171,6 +171,12 @@ impl Table {
+     pub(crate) fn is_empty(&self) -> bool {
+         self.channels.is_empty() && self.waits.is_empty() && self.deleted.is_empty()
+     }
++    /// What keeps the table from being empty: each kind with its children's pids.
++    pub(crate) fn held(&self) -> String {
++        let deleted: Vec<i32> = self.deleted.iter().map(|(pid, _)| *pid).collect();
++        let channels: Vec<i32> = self.channels.values().map(|c| c.pid).collect();
++        format!("channels {channels:?}, call-process waits {}, deleted unreaped {deleted:?}", self.waits.len())
++    }
+     pub(crate) fn insert_wait(&mut self, child: ChildWait) -> u64 {
+         self.next_wait += 1;
+         self.waits.insert(self.next_wait, child);
+diff --git a/crates/romacs-vm/src/world/image.rs b/crates/romacs-vm/src/world/image.rs
+index e6c445e..355386d 100644
+--- a/crates/romacs-vm/src/world/image.rs
++++ b/crates/romacs-vm/src/world/image.rs
+@@ -105,7 +105,8 @@ impl Vm {
+             ("laid", self.display_state.laid_empty()),
+         ];
+         if let Some((field, _)) = checks.iter().find(|(_, ok)| !ok) {
+-            return Err(format!("no world captured: {field} is not at rest"));
++            let held = if *field == "subprocesses" { format!(" ({})", self.subprocesses.held()) } else { String::new() };
++            return Err(format!("no world captured: {field} is not at rest{held}"));
+         }
+         self.caches_quiescent()?;
+         self.no_foreign_resource()
