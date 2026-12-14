@@ -50,6 +50,17 @@
   ;; frame.c syms_of_frame: GNU 31 says so, and corfu shows its popup in a
   ;; child frame only then (`corfu--popup-support-p').
   (provide 'tty-child-frames)
+  ;; Rex carries OSC 52 writes to the host's clipboard, but its device
+  ;; attributes do not say so (its primary DA leaves out 52, its secondary
+  ;; reports version 0), so term/xterm.el keeps kills off the clipboard.
+  ;; Turn that on for a terminal that names itself Rex, unless the user
+  ;; chose the capabilities (`xterm-extra-capabilities').
+  (defun doomed--rex-clipboard-h ()
+    (when (and (eq (terminal-parameter nil 'terminal-initted) 'terminal-init-xterm)
+               (eq (bound-and-true-p xterm-extra-capabilities) 'check)
+               (equal (getenv "TERM_PROGRAM" (selected-frame)) "rex"))
+      (set-terminal-parameter nil 'xterm--set-selection t)))
+  (add-hook 'tty-setup-hook #'doomed--rex-clipboard-h)
   ;; term.c init_tty: a terminal's speed, which isearch and others consult.
   (setq baud-rate 38400)
   ;; startup.el command-line: the delayed settings take their standard
