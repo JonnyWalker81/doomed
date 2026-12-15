@@ -1440,3 +1440,66 @@ index e6c445e..355386d 100644
          }
          self.caches_quiescent()?;
          self.no_foreign_resource()
+diff --git a/crates/romacs-vm/src/command_loop/idle.rs b/crates/romacs-vm/src/command_loop/idle.rs
+index db202b5..490cccf 100644
+--- a/crates/romacs-vm/src/command_loop/idle.rs
++++ b/crates/romacs-vm/src/command_loop/idle.rs
+@@ -482,7 +482,18 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
+         // rescheduling itself never starves the keyboard or the limit.
+         let (ran, delay, collect) = m.leaf((timers, end.is_none() && collect_ok), |vm, (timers, may_collect)| {
+             let ran = if timers { var(vm, Known::RomacsTimersRun).integer_value().unwrap_or(0) } else { 0 };
+-            let delay = if timers { vm.next_timer_deadline().ok().flatten().map(|d| d.as_secs_f64()) } else { None };
++            // A status change reaped after this round's dispatch, by a
++            // timer's process wait or the dispatch's own select, wakes
++            // nothing once its child is reaped: the next round, which
++            // reports it, comes at once, as GNU's status_notify follows
++            // timer_check in the same round.
++            let status = timers && has_processes(vm) && Leaf::new(vm).process_ticks_pending();
++            let mut delay = if status { Some(0.0) } else if timers { vm.next_timer_deadline().ok().flatten().map(|d| d.as_secs_f64()) } else { None };
++            // A child with no pidfd (macOS) whose output ended wakes nothing
++            // as it exits: the next round asks after it in 100ms.
++            if timers && has_processes(vm) && Leaf::new(vm).process_exit_unwatched() {
++                delay = Some(delay.map_or(0.1, |d| d.min(0.1)));
++            }
+             let collect = if may_collect { collect_due(vm, true) } else { None };
+             (ran, delay, collect)
+         });
+diff --git a/crates/romacs-vm/src/prim/leaf/process.rs b/crates/romacs-vm/src/prim/leaf/process.rs
+index 9fb89f8..405b34d 100644
+--- a/crates/romacs-vm/src/prim/leaf/process.rs
++++ b/crates/romacs-vm/src/prim/leaf/process.rs
+@@ -343,10 +343,20 @@ impl Leaf<'_> {
+         p.update_tick = p.tick;
+         true
+     }
++    /// Whether a live child has neither a pidfd nor output still read.
++    pub(crate) fn process_exit_unwatched(&mut self) -> bool {
++        self.process_values().into_iter().any(|p| {
++            self.process_if(p).is_some_and(|x| x.alive && x.pid > 0)
++                && self.channel(p).is_some_and(|c| c.pidfd.is_none() && (c.infd.is_none() || !c.reading))
++        })
++    }
+     pub(crate) fn process_ticks_pending(&self) -> bool {
+         self.vm.subprocesses.tick != self.vm.subprocesses.update_tick
+     }
++    /// status_notify's report: a change reported is activity, which the idle
++    /// command loop redisplays for, as GNU's wait redisplays after it.
+     pub(crate) fn process_ticks_acknowledge(&mut self) {
++        if self.process_ticks_pending() { self.vm.subprocesses.activity += 1; }
+         self.vm.subprocesses.update_tick = self.vm.subprocesses.tick;
+     }
+     /// Make the global tick pending again, no process's own tick moved.
+@@ -453,7 +463,12 @@ impl Leaf<'_> {
+         // counted, so it does not wait for it. A reader's wait (GNU's
+         // READ_KBD -1) leaves it to read_char.
+         let held = !read_kbd && self.vm.quit_held();
+-        let timeout = if held { Some(0.0) } else { seconds }.map(|s| std::time::Duration::from_secs_f64(s.clamp(0.0, 1e7)));
++        // A live child with no pidfd (macOS) whose output has ended wakes
++        // no descriptor as it exits, when its exit trails the EOF this
++        // round reaped too soon: ask after it every 100ms, as the reaper
++        // asks after its orphans.
++        let seconds = if self.process_exit_unwatched() { Some(seconds.map_or(0.1, |s| s.min(0.1))) } else { seconds };
++        let timeout =if held { Some(0.0) } else { seconds }.map(|s| std::time::Duration::from_secs_f64(s.clamp(0.0, 1e7)));
+         // A worker's interrupt or termination is its quit before the wait
+         // blocks (one an `inhibit-quit' since unbound held) and once it ended
+         // the wait; one still held leaves the events to dispatch.

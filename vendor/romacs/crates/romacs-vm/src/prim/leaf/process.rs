@@ -343,10 +343,20 @@ impl Leaf<'_> {
         p.update_tick = p.tick;
         true
     }
+    /// Whether a live child has neither a pidfd nor output still read.
+    pub(crate) fn process_exit_unwatched(&mut self) -> bool {
+        self.process_values().into_iter().any(|p| {
+            self.process_if(p).is_some_and(|x| x.alive && x.pid > 0)
+                && self.channel(p).is_some_and(|c| c.pidfd.is_none() && (c.infd.is_none() || !c.reading))
+        })
+    }
     pub(crate) fn process_ticks_pending(&self) -> bool {
         self.vm.subprocesses.tick != self.vm.subprocesses.update_tick
     }
+    /// status_notify's report: a change reported is activity, which the idle
+    /// command loop redisplays for, as GNU's wait redisplays after it.
     pub(crate) fn process_ticks_acknowledge(&mut self) {
+        if self.process_ticks_pending() { self.vm.subprocesses.activity += 1; }
         self.vm.subprocesses.update_tick = self.vm.subprocesses.tick;
     }
     /// Make the global tick pending again, no process's own tick moved.
@@ -453,7 +463,12 @@ impl Leaf<'_> {
         // counted, so it does not wait for it. A reader's wait (GNU's
         // READ_KBD -1) leaves it to read_char.
         let held = !read_kbd && self.vm.quit_held();
-        let timeout = if held { Some(0.0) } else { seconds }.map(|s| std::time::Duration::from_secs_f64(s.clamp(0.0, 1e7)));
+        // A live child with no pidfd (macOS) whose output has ended wakes
+        // no descriptor as it exits, when its exit trails the EOF this
+        // round reaped too soon: ask after it every 100ms, as the reaper
+        // asks after its orphans.
+        let seconds = if self.process_exit_unwatched() { Some(seconds.map_or(0.1, |s| s.min(0.1))) } else { seconds };
+        let timeout =if held { Some(0.0) } else { seconds }.map(|s| std::time::Duration::from_secs_f64(s.clamp(0.0, 1e7)));
         // A worker's interrupt or termination is its quit before the wait
         // blocks (one an `inhibit-quit' since unbound held) and once it ended
         // the wait; one still held leaves the events to dispatch.

@@ -482,7 +482,18 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
         // rescheduling itself never starves the keyboard or the limit.
         let (ran, delay, collect) = m.leaf((timers, end.is_none() && collect_ok), |vm, (timers, may_collect)| {
             let ran = if timers { var(vm, Known::RomacsTimersRun).integer_value().unwrap_or(0) } else { 0 };
-            let delay = if timers { vm.next_timer_deadline().ok().flatten().map(|d| d.as_secs_f64()) } else { None };
+            // A status change reaped after this round's dispatch, by a
+            // timer's process wait or the dispatch's own select, wakes
+            // nothing once its child is reaped: the next round, which
+            // reports it, comes at once, as GNU's status_notify follows
+            // timer_check in the same round.
+            let status = timers && has_processes(vm) && Leaf::new(vm).process_ticks_pending();
+            let mut delay = if status { Some(0.0) } else if timers { vm.next_timer_deadline().ok().flatten().map(|d| d.as_secs_f64()) } else { None };
+            // A child with no pidfd (macOS) whose output ended wakes nothing
+            // as it exits: the next round asks after it in 100ms.
+            if timers && has_processes(vm) && Leaf::new(vm).process_exit_unwatched() {
+                delay = Some(delay.map_or(0.1, |d| d.min(0.1)));
+            }
             let collect = if may_collect { collect_due(vm, true) } else { None };
             (ran, delay, collect)
         });

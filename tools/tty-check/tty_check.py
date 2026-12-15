@@ -511,6 +511,39 @@ def check_minibuffer(binary, timings):
         s.close()
 
 
+def check_sentinels_while_idle(binary, timings):
+    """A child that exits while the session idles has its sentinel run at
+    once: apheleia starts `diff' from prettier's sentinel, and format on
+    save waited for the next timer when the exit went unreported."""
+    path = scratch_file("sentinels.txt", "sentinels check\n")
+    s = Session(binary, [path])
+    try:
+        expect(s, has("sentinels check"), "the file never showed")
+        s.settle()
+        s.send("\x1b:")
+        expect(s, lambda sc: "Eval" in sc.lines()[-1], "M-: opened no prompt")
+        # (a) exits at 300ms and its sentinel starts (b), as prettier's
+        # starts `diff', which exits at once; (c) closes its output and
+        # exits at 500ms. Each sentinel shows what has run, so the screen
+        # says when the last one ran.
+        done = "(lambda (name) (lambda (_p _e) (push name tc-r) (message \"tc-ran %s.\" (string-join (sort (copy-sequence tc-r) #'string<) \"+\"))))"
+        s.send(
+            f"(let ((done {done})) (setq tc-r nil)"
+            " (make-process :name \"tc-a\" :command '(\"sh\" \"-c\" \"sleep 0.3; echo a\")"
+            "  :sentinel (lambda (p e) (funcall (funcall done \"a\") p e)"
+            "   (make-process :name \"tc-b\" :command '(\"sh\" \"-c\" \"echo b\") :sentinel (funcall done \"b\"))))"
+            " (make-process :name \"tc-c\" :command '(\"sh\" \"-c\" \"exec 1>&- 2>&-; sleep 0.5\") :sentinel (funcall done \"c\"))"
+            " nil)\r")
+        sent = time.monotonic()
+        ran = s.wait_for(has("tc-ran a+b+c."), 5.0)
+        elapsed = time.monotonic() - sent
+        timings["all_sentinels_ms"] = elapsed * 1e3
+        if not ran or elapsed > 1.2:
+            raise Failed(f"the sentinels ran {elapsed:.2f}s after the start, not by 1.2s\n{s.screen.dump()}")
+    finally:
+        s.close()
+
+
 def check_resize(binary, timings):
     path = scratch_file("resize.txt", "".join(f"line {i:03d} " + "x" * 50 + "\n" for i in range(100)))
     s = Session(binary, [path], cols=80, rows=24)
@@ -608,6 +641,7 @@ def check_planted_failure(binary, timings):
 CHECKS = {
     "open-type-save-quit": check_open_type_save_quit,
     "minibuffer": check_minibuffer,
+    "sentinels-while-idle": check_sentinels_while_idle,
     "resize": check_resize,
     "wide": check_wide,
     "mouse-and-keys": check_mouse_and_keys,
